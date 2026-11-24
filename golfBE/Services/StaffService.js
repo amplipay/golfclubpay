@@ -1,5 +1,4 @@
-import employeeModel from "../Modals/StaffModal.js";
-import UserModel from "../Modals/User.js";
+import { Employee, User, iEquals } from "../db/models.js";
 import bcrypt from "bcryptjs";
 import {
   AddedFailedMessages,
@@ -22,14 +21,13 @@ const splitName = (name) => {
 };
 
 const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
-const emailRegex = (email) =>
-  new RegExp(`^${normalizeEmail(email).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+const emailMatch = (email) => iEquals(normalizeEmail(email));
 const normalizeRole = (role) => (role === "Manager" ? "Manager" : "Staff");
 
 const createStaffLoginUser = async ({ name, email, phone, address, password, role }) => {
   const { firstName, lastName } = splitName(name);
   const hashedPassword = await bcrypt.hash(password, 10);
-  return UserModel.create({
+  return User.create({
     firstName,
     lastName,
     email: normalizeEmail(email),
@@ -44,7 +42,7 @@ const syncStaffLoginUser = async (employee, { password, role } = {}) => {
   if (!employee?.email) return;
   const email = normalizeEmail(employee.email);
   const nextRole = normalizeRole(role || employee.role || "Staff");
-  const existingUser = await UserModel.findOne({ email: emailRegex(email) });
+  const existingUser = await User.findOne({ email: emailMatch(email) });
   const { firstName, lastName } = splitName(employee.name);
 
   if (!existingUser) {
@@ -73,7 +71,7 @@ const syncStaffLoginUser = async (employee, { password, role } = {}) => {
   if (password) {
     updates.password = await bcrypt.hash(password, 10);
   }
-  await UserModel.findByIdAndUpdate(existingUser._id, updates);
+  await User.updateById(existingUser._id, updates);
 };
 
 // CREATE
@@ -98,9 +96,9 @@ export const createEmployee = async (data) => {
       );
     }
 
-    const existingUser = await UserModel.findOne({ email: emailRegex(employeeData.email) });
-    const existingEmployee = await employeeModel.findOne({
-      email: emailRegex(employeeData.email),
+    const existingUser = await User.findOne({ email: emailMatch(employeeData.email) });
+    const existingEmployee = await Employee.findOne({
+      email: emailMatch(employeeData.email),
     });
 
     // Staff exists but has no login yet → create login and keep existing staff
@@ -113,7 +111,7 @@ export const createEmployee = async (data) => {
         password,
         role: staffRole,
       });
-      await employeeModel.findByIdAndUpdate(existingEmployee._id, { role: staffRole });
+      await Employee.updateById(existingEmployee._id, { role: staffRole });
       return createResponse(
         statusCodes.CREATED,
         "Login account created for existing staff",
@@ -128,8 +126,7 @@ export const createEmployee = async (data) => {
       );
     }
 
-    const newEmployee = new employeeModel(employeeData);
-    const saved = await newEmployee.save();
+    const saved = await Employee.create(employeeData);
 
     try {
       await createStaffLoginUser({
@@ -142,7 +139,7 @@ export const createEmployee = async (data) => {
       });
     } catch (userErr) {
       console.error("Error creating login user for staff:", userErr);
-      await employeeModel.findByIdAndDelete(saved._id);
+      await Employee.deleteById(saved._id);
       return createResponse(
         statusCodes.INTERNAL_SERVER_ERROR,
         "Could not create a login account for this staff member. Please try again."
@@ -166,7 +163,7 @@ export const createEmployee = async (data) => {
 // GET-ALL
 export const getAllEmployees = async () => {
   try {
-    const employees = await employeeModel.find();
+    const employees = await Employee.find();
     return createResponse(statusCodes.OK, null, employees);
   } catch (err) {
     return createResponse(
@@ -179,7 +176,7 @@ export const getAllEmployees = async () => {
 //GET-BY-ID
 export const getEmployeeById = async (id) => {
   try {
-    const employee = await employeeModel.findById(id);
+    const employee = await Employee.findById(id);
     if (!employee) {
       return createResponse(statusCodes.NOT_FOUND, notFount.EMPLOYEE);
     }
@@ -198,7 +195,7 @@ export const getEmployeeByEmail = async (email) => {
     if (!email) {
       return createResponse(statusCodes.BAD_REQ, "Email is required");
     }
-    const employee = await employeeModel.findOne({ email: emailRegex(email) });
+    const employee = await Employee.findOne({ email: emailMatch(email) });
     if (!employee) {
       return createResponse(statusCodes.NOT_FOUND, notFount.EMPLOYEE);
     }
@@ -223,9 +220,7 @@ export const updateEmployee = async (id, data) => {
       employeeData.role = normalizeRole(role);
     }
 
-    const updated = await employeeModel.findByIdAndUpdate(id, employeeData, {
-      new: true,
-    });
+    const updated = await Employee.updateById(id, employeeData);
     if (!updated) {
       return createResponse(statusCodes.NOT_FOUND, notFount.EMPLOYEE);
     }
@@ -256,13 +251,14 @@ export const updateEmployee = async (id, data) => {
 //DETELE
 export const deleteEmployee = async (id) => {
   try {
-    const deleted = await employeeModel.findByIdAndDelete(id);
+    const deleted = await Employee.deleteById(id);
     if (!deleted) {
       return createResponse(statusCodes.NOT_FOUND, notFount.EMPLOYEE);
     }
     // Also remove the login User account for this staff member
     if (deleted.email) {
-      await UserModel.deleteOne({ email: emailRegex(deleted.email) });
+      const user = await User.findOne({ email: emailMatch(deleted.email) });
+      if (user) await User.deleteById(user._id);
     }
     return createResponse(statusCodes.OK, DeletedsuccessMessages.EMPLOYEE);
   } catch (err) {
@@ -275,7 +271,7 @@ export const deleteEmployee = async (id) => {
 //STATUS CHANGE WORKING SHIFT
 export const changeWorkingShiftStatus = async (id, workShift) => {
   try {
-    const employee = await employeeModel.findById(id);
+    const employee = await Employee.findById(id);
 
     if (!employee) {
       return createResponse(
@@ -284,11 +280,7 @@ export const changeWorkingShiftStatus = async (id, workShift) => {
       );
     }
 
-    const updatedShift = await employeeModel.findByIdAndUpdate(
-      id,
-      { workShift: workShift },
-      { new: true }
-    );
+    const updatedShift = await Employee.updateById(id, { workShift: workShift });
 
     return createResponse(
       statusCodes.OK,
@@ -308,7 +300,7 @@ export const changeWorkingShiftStatus = async (id, workShift) => {
 // STATUS CHANGE AVAILABILITY STATUS
 export const changeAvailabilityStatus = async (id, availabilityStatus) => {
   try {
-    const employee = await employeeModel.findById(id);
+    const employee = await Employee.findById(id);
 
     if (!employee) {
       return createResponse(
@@ -326,11 +318,7 @@ export const changeAvailabilityStatus = async (id, availabilityStatus) => {
       );
     }
 
-    const updatedEmployee = await employeeModel.findByIdAndUpdate(
-      id,
-      { availabilityStatus: availabilityStatus },
-      { new: true }
-    );
+    const updatedEmployee = await Employee.updateById(id, { availabilityStatus: availabilityStatus });
 
     return createResponse(
       statusCodes.OK,

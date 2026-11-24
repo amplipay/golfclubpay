@@ -1,4 +1,4 @@
-import ContactEnquiryModel from "../Modals/ContactEnquiryModal.js";
+import { ContactEnquiry } from "../db/models.js";
 import { createResponse } from "../helper/responseHelper.js";
 import { statusCodes } from "../Core/constant.js";
 import { errorMessages } from "../Core/messages.js";
@@ -32,7 +32,7 @@ export const createContactEnquiry = async (data) => {
       return createResponse(statusCodes.BAD_REQ, "Please enter a valid email address");
     }
 
-    const enquiry = await ContactEnquiryModel.create({
+    const enquiry = await ContactEnquiry.create({
       fullName,
       clubName,
       email,
@@ -59,9 +59,10 @@ export const createContactEnquiry = async (data) => {
 
 export const getAllContactEnquiries = async () => {
   try {
-    const list = await ContactEnquiryModel.find({ isDeleted: false }).sort({
-      createdAt: -1,
-    });
+    const list = await ContactEnquiry.find(
+      { isDeleted: false },
+      { orderBy: [{ createdAt: "desc" }, { id: "desc" }] }
+    );
     return createResponse(statusCodes.OK, null, list);
   } catch (err) {
     console.error("getAllContactEnquiries error:", err);

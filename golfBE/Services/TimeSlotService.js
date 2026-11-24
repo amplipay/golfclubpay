@@ -1,6 +1,5 @@
-import TimeSlotModel from "../Modals/TimeSlotModal.js";
-import IndividualSlotModel from "../Modals/IndividualSlots.js";
-import BookingModel from "../Modals/GuestBookingModal.js";
+import { Course, IndividualSlot, TimeSlot, prepareCreate, specs } from "../db/models.js";
+import { populate } from "../db/populate.js";
 import {
   AddedsuccessMessages,
   UpdatedsuccessMessages,
@@ -78,7 +77,7 @@ export const createSlot = async (data) => {
       Number(data.slot_time_hours || 0) * 60 +
       Number(data.slot_time_minutes || 0);
       
-    const newSlot = new TimeSlotModel({
+    const newSlot = await TimeSlot.create({
       // start_date: data.start_date[0],
       start_date: Array.isArray(data.start_date) ? data.start_date[0] : data.start_date,
       course: data.course,
@@ -92,7 +91,6 @@ export const createSlot = async (data) => {
       weekend_opening_time: data.weekend_opening_time,
       weekend_closing_time: data.weekend_closing_time,
     });
-    await newSlot.save();
 
     const slots = generateSlots({
       ...data,
@@ -101,7 +99,7 @@ export const createSlot = async (data) => {
 
     // await IndividualSlotModel.insertMany(slots);
 
-    await IndividualSlotModel.insertMany(
+    await IndividualSlot.createMany(
       slots.map(slot => ({ ...slot, timeSlotId: newSlot._id }))
     );
 
@@ -121,7 +119,8 @@ export const createSlot = async (data) => {
 
 export const getAllSlots = async () => {
   try {
-    const slots = await TimeSlotModel.find().populate("course", "name");
+    const slots = await TimeSlot.find();
+    await populate(slots, "course", Course, { select: "name" });
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, slots);
   } catch (err) {
     return createResponse(
@@ -133,7 +132,7 @@ export const getAllSlots = async () => {
 
 export const deleteSlot = async (slotId) => {
   try {
-    const deletedSlot = await TimeSlotModel.findByIdAndDelete(slotId);
+    const deletedSlot = await TimeSlot.deleteById(slotId);
 
     if (!deletedSlot) {
       return createResponse(statusCodes.NOT_FOUND, notFount.SLOT);
@@ -155,7 +154,7 @@ export const deleteSlot = async (slotId) => {
 export const getSlotsByStartAndCourse = async (startDate, endDate, courseId) => {
   try {
     // 1. Get all slots for that course
-    const allSlots = await IndividualSlotModel.find({ course: courseId });
+    const allSlots = await IndividualSlot.find({ course: courseId === undefined ? undefined : String(courseId) });
 
     // 2. Filter by date range manually (since start/end are strings)
     const slots = allSlots.filter(slot => {
@@ -168,31 +167,9 @@ export const getSlotsByStartAndCourse = async (startDate, endDate, courseId) => 
 
 
 
-    // 3. Get bookings in date range
-    const bookings = await BookingModel.find({
-      course: courseId,
-      startTime: { $lte: new Date(`${endDate}T23:59:59Z`) },
-      endTime: { $gte: new Date(`${startDate}T00:00:00Z`) },
-    });
-
-
-
-    // 4. Mark slot as booked if any booking overlaps
-    const finalSlots = slots.map(slot => {
-      const slotStart = new Date(slot.start.replace(" ", "T") + ":00Z");
-      const slotEnd = new Date(slot.end.replace(" ", "T") + ":00Z");
-
-      const isBooked = bookings.some(b => {
-        const bStart = new Date(b.selectedSlot.start.replace(" ", "T") + ":00Z");
-        const bEnd = new Date(b.selectedSlot.end.replace(" ", "T") + ":00Z");
-        return bStart <= slotEnd && bEnd >= slotStart;
-      });
-
-      return {
-        ...slot._doc,
-        // status: isBooked ? "booked" : "available",
-      };
-    });
+    // The old version also loaded overlapping bookings here, but never used
+    // the result (the status override was commented out), so it's dropped.
+    const finalSlots = slots;
 
 
 
@@ -208,7 +185,7 @@ export const getSlotsByStartAndCourse = async (startDate, endDate, courseId) => 
 
 export const updateSlot = async (id, data) => {
   try {
-    const existingSlotConfig = await TimeSlotModel.findById(id);
+    const existingSlotConfig = await TimeSlot.findById(id);
 
 
     if (!existingSlotConfig) throw new Error("Slot config not found");
@@ -222,32 +199,30 @@ export const updateSlot = async (id, data) => {
 
 
 
-    // Update slot configuration
-    Object.assign(existingSlotConfig, {
+    // Update slot configuration. Like the old Mongoose save(), fields sent as
+    // undefined are cleared and the whole config must still be valid.
+    // (end_date and ground_*_time are not part of the schema and are ignored.)
+    const merged = {
+      ...existingSlotConfig,
       start_date: normalizedData.start_date[0],
-      end_date: normalizedData.end_date[0],
       course: normalizedData.course,
       slot_time_hours: normalizedData.slot_time_hours,
       slot_time_minutes: normalizedData.slot_time_minutes,
       total_slot_time: normalizedData.total_slot_time,
       buffer_time: normalizedData.buffer_time,
-      ground_opening_time: normalizedData.ground_opening_time,
-      ground_closing_time: normalizedData.ground_closing_time,
-    });
-    await existingSlotConfig.save();
+    };
+    const valid = prepareCreate(specs.timeSlot, merged);
+    await TimeSlot.updateById(id, valid);
 
-
-
-    // Delete old individual slots for this config/course
-    await IndividualSlotModel.deleteMany({
-      course: data.course,
-      start: { $gte: existingSlotConfig.start_date },
-      end: { $lte: existingSlotConfig.end_date },
-    });
+    // KNOWN ISSUE carried over from the MongoDB version: the old code tried to
+    // delete the previous individual slots here, but its query compared text
+    // dates with a Date object and never matched anything, so old slots were
+    // kept and new ones added alongside. Kept as-is to avoid changing behaviour
+    // during the database move; fix separately.
 
     // Generate new slots
     const slots = generateSlots(data);
-    await IndividualSlotModel.insertMany(slots);
+    await IndividualSlot.createMany(slots);
 
     return createResponse(statusCodes.OK, "Slot updated successfully", slots);
   } catch (err) {
@@ -258,7 +233,7 @@ export const updateSlot = async (id, data) => {
 
 export const getAllIndividualSlots = async () => {
   try {
-    const allSlots = await IndividualSlotModel.find();
+    const allSlots = await IndividualSlot.find();
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, allSlots);
   } catch (err) {
     console.error("Error fetching slot:", err);
@@ -278,9 +253,9 @@ export const getIndividualSlotsByDate = async (date, courseId) => {
     }
 
     // Use regex to match the date portion in `start`
-    const slots = await IndividualSlotModel.find({
-      start: { $regex: `^${date}` },
-      course: courseId
+    const slots = await IndividualSlot.find({
+      start: { startsWith: String(date) },
+      course: courseId === undefined ? undefined : String(courseId),
     });
 
 
@@ -298,13 +273,13 @@ export const getIndividualSlotsByDate = async (date, courseId) => {
 export const getAllIndividualSlotsByTimeSlotId = async (id) => {
   try {
 
-    const timeSlotId = await TimeSlotModel.findById(id);
+    const timeSlotId = await TimeSlot.findById(id);
     if (!timeSlotId) {
       return createResponse(statusCodes.NOT_FOUND, notFount.SLOT);
     }
 
-    const slots = await IndividualSlotModel.find({
-      timeSlotId: timeSlotId
+    const slots = await IndividualSlot.find({
+      timeSlotId: timeSlotId._id
     });
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, slots);
   } catch (err) {
@@ -318,8 +293,8 @@ export const getAllIndividualSlotsByCourseId = async (id) => {
     if (!id || id === 'undefined') {
       return createResponse(statusCodes.BAD_REQUEST, "Course ID is required");
     }
-    const slots = await IndividualSlotModel.find({
-      course: id
+    const slots = await IndividualSlot.find({
+      course: String(id)
     });
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, slots);
   } catch (err) {

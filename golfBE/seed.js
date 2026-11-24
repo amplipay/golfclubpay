@@ -1,22 +1,25 @@
 // seed.js — Run with: node seed.js
-// Seeds the database with eData Financial Group demo data (USA market)
+// Seeds the PostgreSQL database with eData Financial Group demo data (USA market).
+// Safe to re-run: each section is skipped if it already has enough rows.
 
 import dotenv from "dotenv";
-import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
-import UserModel from "./Modals/User.js";
-import CourseModel from "./Modals/CourseModal.js";
-import MembershipPlanModel from "./Modals/MembershipPlanModal.js";
-import CustomerModel from "./Modals/CustomerModal.js";
-import employeeModel from "./Modals/StaffModal.js";
-import BookingModel from "./Modals/TeeTimeBookingModal.js";
-import PaymentModel from "./Modals/paymentModal.js";
-import MemberModel from "./Modals/MemberModal.js";
-import ProductModel from "./Modals/ProductModal.js";
+import { prisma } from "./db/client.js";
+import {
+  Booking as BookingModel,
+  Course as CourseModel,
+  Customer as CustomerModel,
+  Employee as employeeModel,
+  Member as MemberModel,
+  MembershipPlan as MembershipPlanModel,
+  Payment as PaymentModel,
+  Product as ProductModel,
+  User as UserModel,
+} from "./db/models.js";
 
 dotenv.config();
 
-const MONGO_URI = process.env.MONGO_URI;
+const count = (model) => model.table.count();
 
 const seedUsers = [
   {
@@ -140,8 +143,8 @@ function randomFutureDate(daysAhead) {
 }
 
 async function seed() {
-  await mongoose.connect(MONGO_URI);
-  console.log("✅ Connected to MongoDB");
+  await prisma.$queryRaw`SELECT 1`;
+  console.log("✅ Connected to PostgreSQL");
 
   // ---- 1. Users ----
   console.log("\n📌 Seeding users...");
@@ -156,7 +159,7 @@ async function seed() {
       await UserModel.create({ ...u, password: hashedPassword });
       console.log(`  ✔ Created user: ${u.email} [${u.role}]`);
     } else {
-      await UserModel.updateOne({ email: u.email }, { $set: { role: u.role, password: hashedPassword } });
+      await UserModel.updateById(exists._id, { role: u.role, password: hashedPassword });
       console.log(`  ↩ Updated existing user: ${u.email} [${u.role}]`);
     }
   }
@@ -194,7 +197,7 @@ async function seed() {
   // ---- 4. Customers (Members) ----
   console.log("\n👥 Seeding customers/members...");
   const customerIds = [];
-  const memberCount = await CustomerModel.countDocuments();
+  const memberCount = await count(CustomerModel);
   if (memberCount < 30) {
     for (let i = 0; i < 30; i++) {
       const state = getRandom(usStates);
@@ -225,14 +228,14 @@ async function seed() {
     }
     console.log(`  ✔ Created 30 US members`);
   } else {
-    const existing = await CustomerModel.find({}, "_id").limit(30);
-    existing.forEach((c) => customerIds.push(c._id));
+    const existing = await CustomerModel.find();
+    existing.slice(0, 30).forEach((c) => customerIds.push(c._id));
     console.log(`  ↩ Members already exist (${memberCount}), skipping creation`);
   }
 
   // ---- 5. Members (legacy Member model) ----
   console.log("\n🏌️ Seeding legacy member records...");
-  const memberModelCount = await MemberModel.countDocuments();
+  const memberModelCount = await count(MemberModel);
   const memberModelIds = [];
   if (memberModelCount < 20) {
     for (let i = 0; i < 20; i++) {
@@ -266,7 +269,7 @@ async function seed() {
 
   // ---- 6. Staff ----
   console.log("\n👔 Seeding staff...");
-  const staffCount = await employeeModel.countDocuments();
+  const staffCount = await count(employeeModel);
   if (staffCount < 15) {
     const departments = ["caddy", "management", "cleaning", "security", "reception"];
     const shifts = ["morning", "afternoon", "evening"];
@@ -305,46 +308,37 @@ async function seed() {
 
   // ---- 7. Bookings ----
   console.log("\n📅 Seeding tee time bookings...");
-  const bookingCount = await BookingModel.countDocuments();
+  const bookingCount = await count(BookingModel);
   const bookingIds = [];
-  if (bookingCount < 40) {
-    const paymentModes = ["cash", "card", "online"];
+  if (bookingCount < 40 && customerIds.length > 0) {
+    // The MongoDB seed wrote these with an unused "tee time" model. They now
+    // use the booking fields the API actually reads.
     const paymentStatuses = ["pending", "partial", "paid"];
     for (let i = 0; i < 40; i++) {
-      const course = getRandom(courseIds);
-      const member = customerIds.length > 0 ? getRandom(customerIds) : null;
-      const startHour = getRandom([7, 8, 9, 10, 11, 13, 14, 15]);
-      const startDate = i < 20 ? randomPastDate(60) : randomFutureDate(30);
-      const start = new Date(startDate);
-      start.setHours(startHour, 0, 0, 0);
-      const end = new Date(start);
-      end.setHours(startHour + 2, 0, 0, 0);
       const amount = randomInt(80, 350);
       const booking = await BookingModel.create({
-        startDateTime: start,
-        endDateTime: end,
-        course,
+        customerId: getRandom(customerIds),
+        course: getRandom(courseIds),
         groupSize: getRandom([1, 2, 4]),
-        memberId: member,
-        isCaddy: Math.random() > 0.5,
-        paymentMode: getRandom(paymentModes),
-        amount,
+        caddyCart: Math.random() > 0.5,
+        acceptRules: true,
+        acknowledgePolicy: true,
         totalAmount: amount,
         paymentStatus: getRandom(paymentStatuses),
-        status: "ACTIVE",
+        bookingStatus: i < 20 ? "completed" : "pending",
       });
       bookingIds.push(booking._id);
     }
     console.log(`  ✔ Created 40 tee time bookings`);
   } else {
-    const existing = await BookingModel.find({}, "_id").limit(40);
-    existing.forEach((b) => bookingIds.push(b._id));
+    const existing = await BookingModel.find();
+    existing.slice(0, 40).forEach((b) => bookingIds.push(b._id));
     console.log(`  ↩ Bookings already exist (${bookingCount}), skipping`);
   }
 
   // ---- 8. Payments ----
   console.log("\n💰 Seeding payments...");
-  const paymentCount = await PaymentModel.countDocuments();
+  const paymentCount = await count(PaymentModel);
   if (paymentCount < 35 && customerIds.length > 0) {
     const paymentModes = ["cash", "card", "online"];
     for (let i = 0; i < 35; i++) {
@@ -371,7 +365,7 @@ async function seed() {
 
   // ---- 9. Products (Pro Shop) ----
   console.log("\n🛍️ Seeding pro shop products...");
-  const productCount = await ProductModel.countDocuments();
+  const productCount = await count(ProductModel);
   if (productCount < 12) {
     for (const p of seedProducts) {
       const exists = await ProductModel.findOne({ name: p.name });
@@ -390,12 +384,12 @@ async function seed() {
   console.log("Demo logins: superadmin@, manager@, staff@ and member@golfclubpay.com,");
   console.log("using the SEED_*_PASSWORD values from .env.");
 
-  await mongoose.disconnect();
+  await prisma.$disconnect();
   process.exit(0);
 }
 
 seed().catch((err) => {
   console.error("❌ Seed error:", err);
-  mongoose.disconnect();
+  prisma.$disconnect();
   process.exit(1);
 });

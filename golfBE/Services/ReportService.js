@@ -10,32 +10,30 @@ import {
 } from "../Core/messages.js";
 import { statusCodes } from "../Core/constant.js";
 import { createResponse } from "../helper/responseHelper.js";
-import BookingModel from "../Modals/GuestBookingModal.js";
-import PaymentModel from "../Modals/paymentModal.js";
-import RentalModel from "../Modals/RentalModal.js";
+import { Prisma } from "../generated/prisma/client.ts";
+import { prisma } from "../db/client.js";
+
+// Reports used MongoDB aggregation pipelines; these are the SQL equivalents.
+// Dates are grouped in UTC, like MongoDB's $year/$month/$dayOfMonth.
+// COUNT() comes back from PostgreSQL as a BigInt, so it is converted to Number.
 
 
 // CREATE SALES REPORT
 export const getMonthlySalesReport = async () => {
     try {
-        const monthlySales = await PaymentModel.aggregate([
-            {
-                $match: {
-                    isDeleted: false,
-                    status: "success", // Only successful payments count toward sales
-                },
-            },
-            {
-                $group: {
-                    _id: {
-                        year: { $year: "$createdAt" },
-                        month: { $month: "$createdAt" },
-                    },
-                    totalSales: { $sum: "$paidAmount" },
-                },
-            },
-            { $sort: { "_id.year": 1, "_id.month": 1 } },
-        ]);
+        // Only successful, non-deleted payments count toward sales
+        const rows = await prisma.$queryRaw`
+            SELECT EXTRACT(YEAR FROM created_at AT TIME ZONE 'UTC')::int AS year,
+                   EXTRACT(MONTH FROM created_at AT TIME ZONE 'UTC')::int AS month,
+                   COALESCE(SUM(paid_amount), 0)::float8 AS "totalSales"
+            FROM payments
+            WHERE is_deleted = false AND status = 'success'
+            GROUP BY 1, 2
+            ORDER BY 1, 2`;
+        const monthlySales = rows.map((r) => ({
+            _id: { year: r.year, month: r.month },
+            totalSales: r.totalSales,
+        }));
 
         const months = [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -62,34 +60,28 @@ export const getMonthlySalesReport = async () => {
 // 🧾 Daily Summary (Filter by Date Range)
 export const getDailySummaryReport = async (startDate, endDate) => {
     try {
-        const matchStage = {
-            isDeleted: false,
-            status: "success",
-        };
+        const dateFilter =
+            startDate && endDate
+                ? Prisma.sql`AND created_at >= ${new Date(startDate)} AND created_at <= ${new Date(endDate)}`
+                : Prisma.empty;
 
-        if (startDate && endDate) {
-            matchStage.createdAt = {
-                $gte: new Date(startDate),
-                $lte: new Date(endDate),
-            };
-        }
-
-        const summary = await PaymentModel.aggregate([
-            { $match: matchStage },
-            {
-                $group: {
-                    _id: {
-                        year: { $year: "$createdAt" },
-                        month: { $month: "$createdAt" },
-                        day: { $dayOfMonth: "$createdAt" },
-                    },
-                    totalSales: { $sum: "$paidAmount" },
-                    totalDiscount: { $sum: "$discount" },
-                    totalTransactions: { $sum: 1 },
-                },
-            },
-            { $sort: { "_id.year": -1, "_id.month": -1, "_id.day": -1 } },
-        ]);
+        const rows = await prisma.$queryRaw`
+            SELECT EXTRACT(YEAR FROM created_at AT TIME ZONE 'UTC')::int AS year,
+                   EXTRACT(MONTH FROM created_at AT TIME ZONE 'UTC')::int AS month,
+                   EXTRACT(DAY FROM created_at AT TIME ZONE 'UTC')::int AS day,
+                   COALESCE(SUM(paid_amount), 0)::float8 AS "totalSales",
+                   COALESCE(SUM(discount), 0)::float8 AS "totalDiscount",
+                   COUNT(*) AS "totalTransactions"
+            FROM payments
+            WHERE is_deleted = false AND status = 'success' ${dateFilter}
+            GROUP BY 1, 2, 3
+            ORDER BY 1 DESC, 2 DESC, 3 DESC`;
+        const summary = rows.map((r) => ({
+            _id: { year: r.year, month: r.month, day: r.day },
+            totalSales: r.totalSales,
+            totalDiscount: r.totalDiscount,
+            totalTransactions: Number(r.totalTransactions),
+        }));
 
         const result = summary.map((item) => ({
             date: `${String(item._id.day).padStart(2, "0")}-${String(item._id.month).padStart(2, "0")}-${item._id.year}`,
@@ -125,35 +117,21 @@ const getDateRange = (type) => {
 };
 
 const generateSalesReport = async (startDate, endDate) => {
-    const report = await RentalModel.aggregate([
-        {
-            $match: {
-                // rentedDate: { $gte: startDate, $lte: endDate },
-                status: { $in: ["rented", "returned"] },
-            },
-        },
-        {
-            $lookup: {
-                from: "products",
-                localField: "productId",
-                foreignField: "_id",
-                as: "product",
-            },
-        },
-        { $unwind: "$product" },
-        {
-            $group: {
-                _id: "$productId",
-                productName: { $first: "$product.name" },
-                category: { $first: "$product.category" },
-                totalQuantity: { $sum: "$quantity" },
-                totalRevenue: { $sum: "$totalAmount" },
-                totalDiscount: { $sum: "$discount" },
-                netRevenue: { $sum: { $subtract: ["$totalAmount", "$discount"] } },
-            },
-        },
-        { $sort: { totalRevenue: -1 } },
-    ]);
+    // Note: like the old version, this ignores startDate/endDate and covers
+    // all rentals (the date filter was commented out).
+    const report = await prisma.$queryRaw`
+        SELECT r.product_id AS "_id",
+               MIN(p.name) AS "productName",
+               MIN(p.category) AS "category",
+               COALESCE(SUM(r.quantity), 0)::float8 AS "totalQuantity",
+               COALESCE(SUM(r.total_amount), 0)::float8 AS "totalRevenue",
+               COALESCE(SUM(r.discount), 0)::float8 AS "totalDiscount",
+               COALESCE(SUM(r.total_amount - r.discount), 0)::float8 AS "netRevenue"
+        FROM rentals r
+        JOIN products p ON p.id = r.product_id
+        WHERE r.status IN ('rented', 'returned')
+        GROUP BY r.product_id
+        ORDER BY "totalRevenue" DESC`;
 
     // optional: calculate totals summary
     const summary = report.reduce(
@@ -185,45 +163,17 @@ export const getDailySalesReportOfRental = async () => {
 };
 
 const generateMonthlySalesSummary = async () => {
-    const report = await RentalModel.aggregate([
-        {
-            $match: {
-                status: { $in: ["rented", "returned"] },
-            },
-        },
-        {
-            $addFields: {
-                month: { $month: "$rentedDate" },
-                year: { $year: "$rentedDate" },
-            },
-        },
-        {
-            $group: {
-                _id: { year: "$year", month: "$month" },
-                totalQuantity: { $sum: "$quantity" },
-                totalRevenue: { $sum: "$totalAmount" },
-                totalDiscount: { $sum: "$discount" },
-                netRevenue: {
-                    $sum: { $subtract: ["$totalAmount", "$discount"] },
-                },
-            },
-        },
-        {
-            $sort: { "_id.year": 1, "_id.month": 1 },
-        },
-        {
-            // Optional: rename _id fields for cleaner response
-            $project: {
-                _id: 0,
-                year: "$_id.year",
-                month: "$_id.month",
-                totalQuantity: 1,
-                totalRevenue: 1,
-                totalDiscount: 1,
-                netRevenue: 1,
-            },
-        },
-    ]);
+    const report = await prisma.$queryRaw`
+        SELECT COALESCE(SUM(quantity), 0)::float8 AS "totalQuantity",
+               COALESCE(SUM(total_amount), 0)::float8 AS "totalRevenue",
+               COALESCE(SUM(discount), 0)::float8 AS "totalDiscount",
+               COALESCE(SUM(total_amount - discount), 0)::float8 AS "netRevenue",
+               EXTRACT(YEAR FROM rented_date AT TIME ZONE 'UTC')::int AS year,
+               EXTRACT(MONTH FROM rented_date AT TIME ZONE 'UTC')::int AS month
+        FROM rentals
+        WHERE status IN ('rented', 'returned')
+        GROUP BY year, month
+        ORDER BY year, month`;
 
     return report;
 };

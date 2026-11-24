@@ -1,5 +1,5 @@
-import RentalModel from "../Modals/RentalModal.js";
-import ProductModel from "../Modals/ProductModal.js";
+import { Customer, Product, Rental } from "../db/models.js";
+import { populate } from "../db/populate.js";
 import {
     AddedFailedMessages,
     AddedsuccessMessages,
@@ -12,12 +12,11 @@ import {
 } from "../Core/messages.js";
 import { statusCodes } from "../Core/constant.js";
 import { createResponse } from "../helper/responseHelper.js";
-import rentalRouter from "../Routes/RentalRoute.js";
 
 export const createRental = async (data) => {
     try {
 
-        const product = await ProductModel.findById(data.productId);
+        const product = await Product.findById(data.productId);
         if (!product) {
             return createResponse(statusCodes.NOT_FOUND, "Product not found");
         }
@@ -27,15 +26,17 @@ export const createRental = async (data) => {
             return createResponse(statusCodes.BAD_REQUEST, "Insufficient stock for rental");
         }
 
-        product.rentedOut += data.quantity;
-        product.stock = product.totalStock - product.rentedOut;
-        await product.save();
+        // Mongoose cast the quantity to a number when it saved the product.
+        const rentedOut = Number(product.rentedOut) + Number(data.quantity);
+        await Product.updateById(product._id, {
+            rentedOut,
+            stock: product.totalStock - rentedOut,
+        });
 
-        const newRental = new RentalModel({
+        const saved = await Rental.create({
             ...data,
             totalAmount: data.totalAmount,
         });
-        const saved = await newRental.save();
         return createResponse(statusCodes.CREATED, AddedsuccessMessages.RENTAL, saved);
     } catch (err) {
         console.error("Error creating rental:", err);
@@ -48,10 +49,9 @@ export const createRental = async (data) => {
 
 export const getAllRentals = async () => {
     try {
-        const rentals = await RentalModel.find()
-            .populate("productId", "name category rentalRate")
-            .populate("customerId", "name phone email")
-            .sort({ createdAt: -1 });
+        const rentals = await Rental.find({}, { orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+        await populate(rentals, "productId", Product, { select: "name category rentalRate" });
+        await populate(rentals, "customerId", Customer, { select: "name phone email" });
 
         return createResponse(statusCodes.OK, commonMessage.SUCCESS, rentals);
     } catch (err) {
@@ -62,9 +62,9 @@ export const getAllRentals = async () => {
 
 export const getRentalById = async (id) => {
     try {
-        const rental = await RentalModel.findById(id)
-            .populate("productId", "name category rentalRate")
-            .populate("customerId", "name phone email");
+        const rental = await Rental.findById(id);
+        await populate(rental, "productId", Product, { select: "name category rentalRate" });
+        await populate(rental, "customerId", Customer, { select: "name phone email" });
 
         if (!rental) {
             return createResponse(statusCodes.NOT_FOUND, notFound.RENTAL);
@@ -79,22 +79,23 @@ export const getRentalById = async (id) => {
 
 export const returnRental = async (id, data) => {
     try {
-        const rental = await RentalModel.findById(id);
+        const rental = await Rental.findById(id);
         if (!rental) {
             return createResponse(statusCodes.NOT_FOUND, notFound.RENTAL);
         }
 
         if (rental.status !== "returned") {
-            const product = await ProductModel.findById(rental.productId);
+            const product = await Product.findById(rental.productId);
             if (product) {
-                product.stock += rental.quantity;
-                product.rentedOut -= rental.quantity;
-                await product.save();
+                await Product.updateById(product._id, {
+                    stock: product.stock + rental.quantity,
+                    rentedOut: product.rentedOut - rental.quantity,
+                });
             }
         }
 
         const updatedData = { ...data, status: "returned" };
-        const updated = await RentalModel.findByIdAndUpdate(id, updatedData, { new: true });
+        const updated = await Rental.updateById(id, updatedData);
 
         return createResponse(statusCodes.OK, UpdatedsuccessMessages.RENTAL, updated);
     } catch (err) {
@@ -106,7 +107,7 @@ export const returnRental = async (id, data) => {
 
 export const cancelRental = async (id) => {
     try {
-        const rental = await RentalModel.findById(id);
+        const rental = await Rental.findById(id);
         if (!rental) {
             return createResponse(statusCodes.NOT_FOUND, "Rental not found");
         }
@@ -118,16 +119,14 @@ export const cancelRental = async (id) => {
             return createResponse(statusCodes.BAD_REQUEST, "Rental is already cancelled");
         }
 
-        const product = await ProductModel.findById(rental.productId);
+        const product = await Product.findById(rental.productId);
         if (product) {
-            product.stock += rental.quantity;
-            await product.save();
+            await Product.updateById(product._id, { stock: product.stock + rental.quantity });
         }
 
-        rental.status = "cancelled";
-        await rental.save();
+        const cancelled = await Rental.updateById(id, { status: "cancelled" });
 
-        return createResponse(statusCodes.OK, "Rental cancelled successfully", rental);
+        return createResponse(statusCodes.OK, "Rental cancelled successfully", cancelled);
     } catch (err) {
         console.error("Error cancelling rental:", err);
         return createResponse(statusCodes.INTERNAL_SERVER_ERROR, errorMessages.INTERNAL_SERVER_ERROR);
@@ -136,9 +135,9 @@ export const cancelRental = async (id) => {
 
 export const getRentalsByStatus = async (status) => {
     try {
-        const rentals = await RentalModel.find({ status })
-            .populate("productId", "name category rentalRate")
-            .populate("customerId", "name phone email");
+        const rentals = await Rental.find({ status: status === undefined ? undefined : String(status) });
+        await populate(rentals, "productId", Product, { select: "name category rentalRate" });
+        await populate(rentals, "customerId", Customer, { select: "name phone email" });
 
         return createResponse(statusCodes.OK, `Rentals with status: ${status}`, rentals);
     } catch (err) {
@@ -154,7 +153,7 @@ export const updateRentalStatus = async (id, status) => {
             return createResponse(statusCodes.BAD_REQUEST, "Invalid rental status");
         }
 
-        const rental = await RentalModel.findById(id);
+        const rental = await Rental.findById(id);
         if (!rental) {
             return createResponse(statusCodes.NOT_FOUND, notFound.RENTAL);
         }
@@ -164,14 +163,16 @@ export const updateRentalStatus = async (id, status) => {
             return createResponse(statusCodes.OK, UpdatedsuccessMessages.RENTAL, rental);
         }
 
-        const product = await ProductModel.findById(rental.productId);
+        const product = await Product.findById(rental.productId);
 
         // Leaving rented → restore inventory
         if (previousStatus === "rented" && (status === "returned" || status === "cancelled")) {
             if (product) {
-                product.rentedOut = Math.max(0, (product.rentedOut || 0) - rental.quantity);
-                product.stock = product.totalStock - product.rentedOut;
-                await product.save();
+                const rentedOut = Math.max(0, (product.rentedOut || 0) - rental.quantity);
+                await Product.updateById(product._id, {
+                    rentedOut,
+                    stock: product.totalStock - rentedOut,
+                });
             }
         }
 
@@ -184,15 +185,16 @@ export const updateRentalStatus = async (id, status) => {
             if (availableStock < rental.quantity) {
                 return createResponse(statusCodes.BAD_REQUEST, "Insufficient stock for rental");
             }
-            product.rentedOut += rental.quantity;
-            product.stock = product.totalStock - product.rentedOut;
-            await product.save();
+            const rentedOut = product.rentedOut + rental.quantity;
+            await Product.updateById(product._id, {
+                rentedOut,
+                stock: product.totalStock - rentedOut,
+            });
         }
 
-        rental.status = status;
-        await rental.save();
+        const updatedRental = await Rental.updateById(id, { status });
 
-        return createResponse(statusCodes.OK, UpdatedsuccessMessages.RENTAL, rental);
+        return createResponse(statusCodes.OK, UpdatedsuccessMessages.RENTAL, updatedRental);
     } catch (err) {
         console.error("Error updating rental status:", err);
         return createResponse(statusCodes.INTERNAL_SERVER_ERROR, errorMessages.INTERNAL_SERVER_ERROR);
@@ -201,31 +203,33 @@ export const updateRentalStatus = async (id, status) => {
 
 export const updateRental = async (id, data) => {
     try {
-        const existing = await RentalModel.findById(id);
+        const existing = await Rental.findById(id);
         if (!existing) {
             return createResponse(statusCodes.NOT_FOUND, "Rental not found");
         }
 
-        const oldProduct = await ProductModel.findById(existing.productId);
+        const oldProduct = await Product.findById(existing.productId);
         if (!oldProduct) {
             return createResponse(statusCodes.NOT_FOUND, "Product not found");
         }
 
-        const newProduct = await ProductModel.findById(data.productId);
+        const newProduct = await Product.findById(data.productId);
         if (!newProduct) {
             return createResponse(statusCodes.NOT_FOUND, "Product not found");
         }
 
         const oldQty = existing.quantity;
-        const newQty = data.quantity;
+        const newQty = Number(data.quantity);
 
         // ✅ Product changed
         if (existing.productId.toString() !== data.productId.toString()) {
 
             // Return old qty to previous product
-            oldProduct.rentedOut -= oldQty;
-            oldProduct.stock = oldProduct.totalStock - oldProduct.rentedOut;
-            await oldProduct.save();
+            const oldRentedOut = oldProduct.rentedOut - oldQty;
+            await Product.updateById(oldProduct._id, {
+                rentedOut: oldRentedOut,
+                stock: oldProduct.totalStock - oldRentedOut,
+            });
 
             // Check if new product has enough stock
             const availableStock = newProduct.totalStock - newProduct.rentedOut;
@@ -234,13 +238,16 @@ export const updateRental = async (id, data) => {
             }
 
             // Deduct new qty
-            newProduct.rentedOut += newQty;
-            newProduct.stock = newProduct.totalStock - newProduct.rentedOut;
-            await newProduct.save();
+            const newRentedOut = newProduct.rentedOut + newQty;
+            await Product.updateById(newProduct._id, {
+                rentedOut: newRentedOut,
+                stock: newProduct.totalStock - newRentedOut,
+            });
 
         } else {
             // ✅ Same product, only quantity changed
             const qtyDifference = newQty - oldQty;  // +increase, -decrease
+            let rentedOut = oldProduct.rentedOut;
 
             if (qtyDifference > 0) {
                 // check stock for additional qty
@@ -248,27 +255,31 @@ export const updateRental = async (id, data) => {
                 if (availableStock < qtyDifference) {
                     return createResponse(statusCodes.BAD_REQUEST, "Insufficient stock to increase quantity");
                 }
-                oldProduct.rentedOut += qtyDifference;
+                rentedOut += qtyDifference;
             } else if (qtyDifference < 0) {
                 // reduce rentedOut for returned qty
-                oldProduct.rentedOut += qtyDifference;
+                rentedOut += qtyDifference;
             }
 
-            oldProduct.stock = oldProduct.totalStock - oldProduct.rentedOut;
-            await oldProduct.save();
+            await Product.updateById(oldProduct._id, {
+                rentedOut,
+                stock: oldProduct.totalStock - rentedOut,
+            });
         }
 
         // ✅ Update rental entry
-        existing.productId = data.productId;
-        existing.customerId = data.customerId;
-        existing.quantity = newQty;
-        existing.rentedDate = data.rentedDate;
-        existing.returnDate = data.returnDate;
-        existing.totalAmount = data.totalAmount;
-        existing.notes = data.notes;
-        if (data.status) existing.status = data.status;
+        const changes = {
+            productId: data.productId,
+            customerId: data.customerId,
+            quantity: newQty,
+            rentedDate: data.rentedDate,
+            returnDate: data.returnDate,
+            totalAmount: data.totalAmount,
+            notes: data.notes,
+        };
+        if (data.status) changes.status = data.status;
 
-        const updated = await existing.save();
+        const updated = await Rental.updateById(id, changes, { validate: true });
         return createResponse(statusCodes.OK, "Rental updated successfully", updated);
 
     } catch (err) {
@@ -281,7 +292,7 @@ export const updateRental = async (id, data) => {
 export const createPaymentForRental = async (id, data) => {
 
     try {
-        const rental = await RentalModel.findById(id);
+        const rental = await Rental.findById(id);
         if (!rental) {
             return createResponse(
                 statusCodes.NOT_FOUND,
@@ -289,12 +300,7 @@ export const createPaymentForRental = async (id, data) => {
             );
         }
 
-        const result = await RentalModel.findByIdAndUpdate(id, data, {
-            new: true,
-        });
-
-        result.paymentStatus = 'paid';
-        await result.save();
+        const result = await Rental.updateById(id, { ...data, paymentStatus: "paid" });
 
         return createResponse(statusCodes.CREATED, "Payment processed successfully.", result);
     } catch (err) {
@@ -305,16 +311,3 @@ export const createPaymentForRental = async (id, data) => {
         );
     }
 };
-
-
-
-
-
-
-
-
-
-
-
-
-

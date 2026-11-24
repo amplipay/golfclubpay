@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # One-time setup of a fresh Ubuntu 24.04 server for GolfCRM staging.
 #
+# Installs PostgreSQL (the app's database) and MongoDB (only used to load the
+# old production backup, which is then copied into PostgreSQL).
+#
 # Run as root (or with sudo) on the new server:
 #   API_DOMAIN=api-staging.golfclubpay.com \
 #   ADMIN_DOMAIN=staging.golfclubpay.com \
@@ -23,6 +26,8 @@ BRANCH="${BRANCH:-main}"
 APP_USER=golfcrm
 APP_DIR=/var/www/golfcrm
 DB_NAME=golfcrm
+PG_DB=golfcrm
+PG_USER=golfcrm
 
 if [ "$(id -u)" -ne 0 ]; then echo "Run as root (sudo)."; exit 1; fi
 . /etc/os-release
@@ -42,7 +47,11 @@ if ! command -v node >/dev/null || [ "$(node -v | cut -d. -f1)" != "v22" ]; then
 fi
 npm install -g pm2
 
-echo "==> MongoDB 8.0"
+echo "==> PostgreSQL"
+DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql
+systemctl enable --now postgresql
+
+echo "==> MongoDB 8.0 (for loading the old backup)"
 if ! command -v mongod >/dev/null; then
   curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
   echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu ${VERSION_CODENAME}/mongodb-org/8.0 multiverse" \
@@ -68,13 +77,27 @@ echo "==> Database user and .env files"
 SECRETS=/root/golfcrm-secrets.txt
 if [ ! -f "$APP_DIR/golfBE/.env" ]; then
   DB_PASS=$(openssl rand -hex 24)
+  PG_PASS=$(openssl rand -hex 24)
   JWT_SECRET=$(openssl rand -hex 48)
   ADMIN_PASS=$(openssl rand -base64 18 | tr -d '/+=')
   mongosh --quiet "$DB_NAME" --eval "
     if (!db.getUser('golfcrm')) {
       db.createUser({user:'golfcrm', pwd:'$DB_PASS', roles:[{role:'readWrite', db:'$DB_NAME'}]});
     }"
+  sudo -u postgres psql -v ON_ERROR_STOP=1 -q <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${PG_USER}') THEN
+    CREATE ROLE ${PG_USER} LOGIN PASSWORD '${PG_PASS}';
+  ELSE
+    ALTER ROLE ${PG_USER} PASSWORD '${PG_PASS}';
+  END IF;
+END \$\$;
+SQL
+  sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${PG_DB}'" | grep -q 1 \
+    || sudo -u postgres createdb -O "$PG_USER" "$PG_DB"
   cat > "$APP_DIR/golfBE/.env" <<ENV
+DATABASE_URL=postgresql://${PG_USER}:${PG_PASS}@127.0.0.1:5432/${PG_DB}
+# Only used by restore-backup.sh to copy the old MongoDB data into PostgreSQL
 MONGO_URI=mongodb://golfcrm:${DB_PASS}@127.0.0.1:27017/${DB_NAME}?authSource=${DB_NAME}
 PORT=4456
 JWT_SECRET=${JWT_SECRET}
@@ -87,7 +110,7 @@ DEFAULT_PHONE=
 DEFAULT_ADDRESS=
 ENV
   umask 077
-  printf 'MongoDB user golfcrm password: %s\nStaging admin login: %s / %s\n' "$DB_PASS" "$CERT_EMAIL" "$ADMIN_PASS" > "$SECRETS"
+  printf 'PostgreSQL user golfcrm password: %s\nMongoDB user golfcrm password: %s\nStaging admin login: %s / %s\n' "$PG_PASS" "$DB_PASS" "$CERT_EMAIL" "$ADMIN_PASS" > "$SECRETS"
 fi
 cat > "$APP_DIR/golfFE/.env" <<ENV
 NEXT_PUBLIC_API_BASE_URL=https://${API_DOMAIN}/api/
@@ -99,7 +122,7 @@ ENV
 chown "$APP_USER:$APP_USER" "$APP_DIR"/golf*/.env
 chmod 600 "$APP_DIR"/golf*/.env
 
-echo "==> Turn on MongoDB authentication (local connections only)"
+echo "==> Turn on MongoDB authentication (local connections only; PostgreSQL listens on localhost by default)"
 if ! grep -q '^security:' /etc/mongod.conf; then
   printf '\nsecurity:\n  authorization: enabled\n' >> /etc/mongod.conf
   systemctl restart mongod

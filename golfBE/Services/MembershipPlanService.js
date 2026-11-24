@@ -1,4 +1,4 @@
-import MembershipPlanModel from "../Modals/MembershipPlanModal.js";
+import { MembershipPlan } from "../db/models.js";
 import {
   AddedFailedMessages,
   AddedsuccessMessages,
@@ -15,8 +15,7 @@ import { createResponse } from "../helper/responseHelper.js";
 // CREATE
 export const createPlan = async (data) => {
   try {
-    const newPlan = new MembershipPlanModel(data);
-    const saved = await newPlan.save();
+    const saved = await MembershipPlan.create(data);
     return createResponse(
       statusCodes.CREATED,
       AddedsuccessMessages.PLAN,
@@ -33,7 +32,7 @@ export const createPlan = async (data) => {
 // GET
 export const getAllPlans = async () => {
   try {
-    const plans = await MembershipPlanModel.find();
+    const plans = await MembershipPlan.find();
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, plans);
   } catch (err) {
     return createResponse(
@@ -46,7 +45,7 @@ export const getAllPlans = async () => {
 // GET BY ID
 export const getPlanById = async (id) => {
   try {
-    const plan = await MembershipPlanModel.findById(id);
+    const plan = await MembershipPlan.findById(id);
     if (!plan) {
       return createResponse(statusCodes.NOT_FOUND, notFount.PLAN);
     }
@@ -62,9 +61,7 @@ export const getPlanById = async (id) => {
 // UPDATE
 export const updatePlan = async (id, data) => {
   try {
-    const updatedPlan = await MembershipPlanModel.findByIdAndUpdate(id, data, {
-      new: true,
-    });
+    const updatedPlan = await MembershipPlan.updateById(id, data);
 
     if (!updatedPlan) {
       return createResponse(statusCodes.NOT_FOUND, notFount.PLAN);
@@ -86,7 +83,7 @@ export const updatePlan = async (id, data) => {
 // DELETE
 export const deletePlan = async (id) => {
   try {
-    const deleted = await MembershipPlanModel.findByIdAndDelete(id);
+    const deleted = await MembershipPlan.deleteById(id);
 
     if (!deleted) {
       return createResponse(statusCodes.NOT_FOUND, notFount.PLAN);

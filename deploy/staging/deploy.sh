@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull the latest code, install, build and restart all three apps.
+# Pull the latest code, install, migrate the database, build and restart all three apps.
 # Run as the golfcrm user:  sudo -u golfcrm -H bash /var/www/golfcrm/deploy/staging/deploy.sh
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -9,7 +9,9 @@ if [ "${1:-}" != "--no-pull" ]; then
   git pull --ff-only
 fi
 
-(cd golfBE && npm ci --omit=dev)
+# npm ci also builds the Prisma client (postinstall); then apply any new
+# database migrations before the API restarts.
+(cd golfBE && npm ci --omit=dev && npm run db:migrate)
 (cd golfFE && npm ci --legacy-peer-deps && npm run build)
 (cd golfLP && npm ci && npm run build)
 

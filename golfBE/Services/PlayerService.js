@@ -1,4 +1,4 @@
-import PlayerModel from "../Modals/PlayerModal.js";
+import { Player } from "../db/models.js";
 import {
     AddedFailedMessages,
     AddedsuccessMessages,
@@ -14,14 +14,15 @@ import { createResponse } from "../helper/responseHelper.js";
 
 export const createPlayer = async (data) => {
     try {
-        const existingPlayer = await PlayerModel.findOne({ phone: data.phone });
+        const existingPlayer = data.phone === undefined || data.phone === null
+            ? null
+            : await Player.findOne({ phone: String(data.phone) });
 
         if (existingPlayer) {
             return createResponse(statusCodes.CONFLICT, "Phone Number already exists");
         }
 
-        const newPlayer = new PlayerModel(data);
-        const saved = await newPlayer.save();
+        const saved = await Player.create(data);
 
         return createResponse(
             statusCodes.CREATED,
@@ -39,7 +40,7 @@ export const createPlayer = async (data) => {
 
 export const getAllPlayers = async () => {
     try {
-        const players = await PlayerModel.find().sort({ createdAt: -1 });
+        const players = await Player.find({}, { orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
 
         return createResponse(
             statusCodes.OK,
@@ -57,7 +58,7 @@ export const getAllPlayers = async () => {
 
 export const getPlayerById = async (id) => {
     try {
-        const player = await PlayerModel.findById(id);
+        const player = await Player.findById(id);
 
         if (!player) {
             return createResponse(
@@ -82,10 +83,7 @@ export const getPlayerById = async (id) => {
 
 export const updatePlayer = async (id, data) => {
     try {
-        const updated = await PlayerModel.findByIdAndUpdate(id, data, {
-            new: true,
-            runValidators: true,
-        });
+        const updated = await Player.updateById(id, data, { validate: true });
 
         if (!updated) {
             return createResponse(
@@ -110,7 +108,7 @@ export const updatePlayer = async (id, data) => {
 
 export const deletePlayer = async (id) => {
     try {
-        const deleted = await PlayerModel.findByIdAndDelete(id);
+        const deleted = await Player.deleteById(id);
 
         if (!deleted) {
             return createResponse(
@@ -135,7 +133,7 @@ export const deletePlayer = async (id) => {
 
 export const getPlayerByNumber = async (phone) => {
     try {
-        const player = await PlayerModel.findOne({ phone });
+        const player = await Player.findOne({ phone: String(phone ?? "") });
 
         if (!player) {
             return createResponse(
@@ -165,11 +163,7 @@ export const updatePlayerStatus = async (id, status) => {
             return createResponse(statusCodes.BAD_REQUEST, "Invalid player status");
         }
 
-        const updated = await PlayerModel.findByIdAndUpdate(
-            id,
-            { status },
-            { new: true }
-        );
+        const updated = await Player.updateById(id, { status });
 
         if (!updated) {
             return createResponse(

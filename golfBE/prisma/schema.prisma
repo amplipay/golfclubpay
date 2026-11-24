@@ -1,0 +1,301 @@
+// GolfCRM PostgreSQL schema.
+//
+// Conventions (kept close to the old MongoDB/Mongoose models so the API and the
+// admin dashboard keep working unchanged):
+// - Every id is a 24-character hex string in MongoDB ObjectId format. Rows copied
+//   from MongoDB keep their original _id; new rows get one from gen_object_id().
+//   The API still returns it as `_id`.
+// - Field names match the old Mongoose field names; columns use snake_case.
+// - References to other rows (course, customerId, plan, ...) are plain id
+//   columns without foreign keys, like in MongoDB. Lookups ("populate") are done
+//   in db/populate.js. Foreign keys can be added once old data is cleaned up.
+// - Validation (required fields, allowed values, type casting) lives in
+//   db/models.js, the same place Mongoose kept it.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id        String  @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  firstName String  @map("first_name")
+  lastName  String  @default("") @map("last_name")
+  email     String  @unique
+  phone     String?
+  address   String?
+  password  String
+  role      String?
+
+  @@map("users")
+}
+
+model Course {
+  id           String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  name         String
+  courseNumber String   @unique @map("course_number")
+  capacity     Int
+  holes        Int
+  location     String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("courses")
+}
+
+model MembershipPlan {
+  id           String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  title        String
+  description  String
+  price        Float
+  numberOfDays Int      @map("number_of_days")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("membership_plans")
+}
+
+model Customer {
+  id               String    @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  role             String
+  name             String
+  email            String?
+  phone            String?   @unique
+  dob              DateTime? @db.Timestamptz(3)
+  gender           String?
+  govId            String?   @map("gov_id")
+  plan             String?   @map("plan_id") @db.Char(24)
+  startDate        DateTime? @map("start_date") @db.Timestamptz(3)
+  expiryDate       DateTime? @map("expiry_date") @db.Timestamptz(3)
+  profileType      String?   @map("profile_type")
+  preferredTeeTime String?   @map("preferred_tee_time")
+  status           String    @default("INACTIVE")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([plan])
+  @@map("customers")
+}
+
+model Member {
+  id          String    @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  name        String
+  email       String
+  phone       String
+  dob         DateTime  @db.Timestamptz(3)
+  gender      String?
+  image       String?
+  plan        String?   @map("plan_id") @db.Char(24)
+  startDate   DateTime? @map("start_date") @db.Timestamptz(3)
+  endDate     DateTime? @map("end_date") @db.Timestamptz(3)
+  teeTime     String?   @map("tee_time")
+  course      String?   @map("course_id") @db.Char(24)
+  profileType String?   @map("profile_type")
+  status      String    @default("INACTIVE")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("members")
+}
+
+model Employee {
+  id                 String    @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  name               String?
+  email              String?
+  phone              String?
+  gender             String?
+  profileImg         String?   @map("profile_img")
+  address            String?
+  jobTitle           String?   @map("job_title")
+  department         String?
+  employmentType     String?   @map("employment_type")
+  dateOfJoining      DateTime? @map("date_of_joining") @db.Timestamptz(3)
+  workShift          String?   @map("work_shift")
+  salary             Float?    @default(0)
+  availabilityStatus String?   @default("available") @map("availability_status")
+  role               String?   @default("Staff")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([email])
+  @@map("employees")
+}
+
+// Guest and member tee-time bookings (Mongo collection "bookings").
+model Booking {
+  id                String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  customerId        String   @map("customer_id") @db.Char(24)
+  course            String   @map("course_id") @db.Char(24)
+  caddyId           String?  @map("caddy_id") @db.Char(24)
+  slotIds           String[] @map("slot_ids")
+  startTime         String?  @map("start_time")
+  endTime           String?  @map("end_time")
+  groupSize         Int?     @map("group_size")
+  caddyCart         Boolean? @default(false) @map("caddy_cart")
+  acceptRules       Boolean? @map("accept_rules")
+  acknowledgePolicy Boolean? @map("acknowledge_policy")
+  specialInfo       String?  @map("special_info")
+  bookingStatus     String?  @default("pending") @map("booking_status")
+  bookingType       String?  @default("daily") @map("booking_type")
+  totalAmount       Float?   @map("total_amount")
+  paymentStatus     String?  @default("pending") @map("payment_status")
+  isDeleted         Boolean? @default(false) @map("is_deleted")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([customerId])
+  @@index([course])
+  @@map("bookings")
+}
+
+// Slot generation settings for a course.
+model TimeSlot {
+  id                   String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  start_date           DateTime @db.Timestamptz(3)
+  course               String   @map("course_id") @db.Char(24)
+  slot_time_hours      Int
+  slot_time_minutes    Int
+  total_slot_time      Int
+  buffer_time          Int
+  weekday_opening_time String
+  weekday_closing_time String
+  weekend_opening_time String
+  weekend_closing_time String
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("time_slots")
+}
+
+// One bookable tee-time slot. start/end are local "YYYY-MM-DD HH:mm" strings.
+model IndividualSlot {
+  id         String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  start      String
+  end        String
+  course     String   @map("course_id") @db.Char(24)
+  customerId String?  @map("customer_id") @db.Char(24)
+  status     String?  @default("available")
+  is_weekend Boolean? @default(false)
+  timeSlotId String?  @map("time_slot_id") @db.Char(24)
+  created_at DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([course, start])
+  @@index([timeSlotId])
+  @@map("individual_slots")
+}
+
+model Payment {
+  id            String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  customerId    String   @map("customer_id") @db.Char(24)
+  bookingId     String?  @map("booking_id") @db.Char(24)
+  totalAmount   Float?   @map("total_amount")
+  paidAmount    Float?   @map("paid_amount")
+  pendingAmount Float?   @map("pending_amount")
+  discount      Float?   @default(0)
+  paymentMode   String   @map("payment_mode")
+  status        String?  @default("success")
+  notes         String?
+  isDeleted     Boolean? @default(false) @map("is_deleted")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([customerId])
+  @@index([bookingId])
+  @@map("payments")
+}
+
+model Product {
+  id           String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  name         String
+  category     String
+  price        Float
+  costPrice    Float?   @default(0) @map("cost_price")
+  totalStock   Int      @default(0) @map("total_stock")
+  rentedOut    Int?     @default(0) @map("rented_out")
+  stock        Int
+  rentalRate   Float?   @default(0) @map("rental_rate")
+  productImage String?  @map("product_image")
+  description  String?
+  status       String?  @default("active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("products")
+}
+
+model Rental {
+  id            String    @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  productId     String    @map("product_id") @db.Char(24)
+  customerId    String    @map("customer_id") @db.Char(24)
+  quantity      Int       @default(1)
+  rentedDate    DateTime  @map("rented_date") @db.Timestamptz(3)
+  returnDate    DateTime? @map("return_date") @db.Timestamptz(3)
+  totalAmount   Float?    @default(0) @map("total_amount")
+  status        String?   @default("rented")
+  notes         String?
+  paymentStatus String?   @default("pending") @map("payment_status")
+  paidAmount    Float?    @default(0) @map("paid_amount")
+  discount      Float?    @default(0)
+  paymentMode   String?   @map("payment_mode")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([productId])
+  @@index([customerId])
+  @@map("rentals")
+}
+
+model Player {
+  id           String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  name         String
+  email        String
+  phone        String?  @unique
+  age          Int?
+  gender       String?
+  profileImage String?  @map("profile_image")
+  status       String?  @default("registered")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("players")
+}
+
+model Tournament {
+  id                   String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  name                 String
+  description          String?
+  startDate            DateTime @map("start_date") @db.Timestamptz(3)
+  endDate              DateTime @map("end_date") @db.Timestamptz(3)
+  location             String?
+  course               String?  @map("course_id") @db.Char(24)
+  format               String?  @default("stroke")
+  status               String?  @default("planned")
+  participants         String[]
+  participantsPlay     Int?     @map("participants_play")
+  participantsRequired Int?     @map("participants_required")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("tournaments")
+}
+
+model ContactEnquiry {
+  id            String   @id @default(dbgenerated("gen_object_id()")) @db.Char(24)
+  fullName      String   @map("full_name")
+  clubName      String   @map("club_name")
+  email         String
+  phone         String?  @default("")
+  operationType String?  @default("Golf Club") @map("operation_type")
+  message       String?  @default("")
+  agreedToTerms Boolean  @default(false) @map("agreed_to_terms")
+  source        String?  @default("landing")
+  isDeleted     Boolean? @default(false) @map("is_deleted")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("contact_enquiries")
+}

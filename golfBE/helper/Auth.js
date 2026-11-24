@@ -1,6 +1,6 @@
 import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
-import UserModel from "../Modals/User.js";
+import { User } from "../db/models.js";
 
 dotenv.config();
 
@@ -52,7 +52,7 @@ export const authorizeRoles = (...allowedRoles) => {
       const userId = req.user?.id || req.user?._id;
 
       if (!role && userId) {
-        const user = await UserModel.findById(userId).select("role");
+        const user = await User.findById(userId);
         role = user?.role;
         if (role) req.user.role = role;
       }

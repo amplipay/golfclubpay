@@ -1,4 +1,4 @@
-import CourseModel from "../Modals/CourseModal.js";
+import { Course } from "../db/models.js";
 import {
   AddedFailedMessages,
   AddedsuccessMessages,
@@ -13,8 +13,7 @@ import { createResponse } from "../helper/responseHelper.js";
 
 export const createCourse = async (data) => {
   try {
-    const newCourse = new CourseModel(data);
-    const saved = await newCourse.save();
+    const saved = await Course.create(data);
     return createResponse(
       statusCodes.CREATED,
       AddedsuccessMessages.COURSE,
@@ -31,7 +30,7 @@ export const createCourse = async (data) => {
 // GET
 export const getCourses = async () => {
   try {
-    const courses = await CourseModel.find();
+    const courses = await Course.find();
     return createResponse(statusCodes.OK, null, courses);
   } catch (err) {
     return createResponse(
@@ -44,9 +43,7 @@ export const getCourses = async () => {
 // UPDATE
 export const updateCourse = async (id, updateData) => {
   try {
-    const updatedCourse = await CourseModel.findByIdAndUpdate(id, updateData, {
-      new: true,
-    });
+    const updatedCourse = await Course.updateById(id, updateData);
 
     if (!updatedCourse) {
       return createResponse(statusCodes.NOT_FOUND, notFound.COURSE);
@@ -68,7 +65,7 @@ export const updateCourse = async (id, updateData) => {
 // DELETE
 export const deleteCourse = async (id) => {
   try {
-    const deletedCourse = await CourseModel.findByIdAndDelete(id);
+    const deletedCourse = await Course.deleteById(id);
 
     if (!deletedCourse) {
       return createResponse(statusCodes.NOT_FOUND, notFound.COURSE);

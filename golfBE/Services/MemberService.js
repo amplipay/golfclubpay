@@ -1,5 +1,5 @@
-import MemberModel from "../Modals/MemberModal.js";
-import MembershipPlanModel from "../Modals/MembershipPlanModal.js";
+import { Course, Member, MembershipPlan } from "../db/models.js";
+import { populate } from "../db/populate.js";
 import {
   AddedFailedMessages,
   AddedsuccessMessages,
@@ -19,7 +19,7 @@ export const createMember = async (data) => {
     let endDate = null;
 
     if (data.plan) {
-      const plan = await MembershipPlanModel.findById(data.plan);
+      const plan = await MembershipPlan.findById(data.plan);
 
       if (!plan) {
         return createResponse(statusCodes.NOT_FOUND, notFount.PLAN);
@@ -36,8 +36,7 @@ export const createMember = async (data) => {
       endDate: endDate.toISOString(),
     };
 
-    const newMember = new MemberModel(memberData);
-    const saved = await newMember.save();
+    const saved = await Member.create(memberData);
 
     return createResponse(
       statusCodes.CREATED,
@@ -56,9 +55,9 @@ export const createMember = async (data) => {
 //GET-ALL
 export const getAllMembers = async () => {
   try {
-    const members = await MemberModel.find()
-      .populate("course", "name")
-      .populate("plan", "title");
+    const members = await Member.find();
+    await populate(members, "course", Course, { select: "name" });
+    await populate(members, "plan", MembershipPlan, { select: "title" });
 
     return createResponse(statusCodes.OK, null, members);
   } catch (err) {
@@ -72,9 +71,9 @@ export const getAllMembers = async () => {
 //GET-BY-ID
 export const getMemberById = async (id) => {
   try {
-    const member = await MemberModel.findById(id)
-      .populate("course", "name")
-      .populate("plan", "title");
+    const member = await Member.findById(id);
+    await populate(member, "course", Course, { select: "name" });
+    await populate(member, "plan", MembershipPlan, { select: "title" });
 
     if (!member) {
       return createResponse(statusCodes.NOT_FOUND, notFount.MEMBER);
@@ -92,9 +91,7 @@ export const getMemberById = async (id) => {
 //UPDATE
 export const updateMember = async (id, updateData) => {
   try {
-    const updated = await MemberModel.findByIdAndUpdate(id, updateData, {
-      new: true,
-    });
+    const updated = await Member.updateById(id, updateData);
 
     if (!updated) {
       return createResponse(statusCodes.NOT_FOUND, notFount.MEMBER);
@@ -116,7 +113,7 @@ export const updateMember = async (id, updateData) => {
 //DELETE
 export const deleteMember = async (id) => {
   try {
-    const deleted = await MemberModel.findByIdAndDelete(id);
+    const deleted = await Member.deleteById(id);
 
     if (!deleted) {
       return createResponse(statusCodes.NOT_FOUND, notFount.MEMBER);
