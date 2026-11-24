@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+*.zip
+.DS_Store
+golfBE/uploads/**
+!golfBE/uploads/images/
+!golfBE/uploads/images/.gitkeep
