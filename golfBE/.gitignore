@@ -57,3 +57,5 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
  
 /images/*
 !.gitkeep
+# Prisma client, rebuilt by `npm install` (postinstall: prisma generate)
+/generated/

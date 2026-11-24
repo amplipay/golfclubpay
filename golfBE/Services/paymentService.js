@@ -1,6 +1,12 @@
-import PaymentModel from "../Modals/paymentModal.js";
-import CustomerModel from "../Modals/CustomerModal.js";
-import BookingModel from "../Modals/GuestBookingModal.js";
+import {
+    Booking,
+    Course,
+    Customer,
+    Employee,
+    IndividualSlot,
+    Payment,
+} from "../db/models.js";
+import { populate } from "../db/populate.js";
 
 import {
     AddedFailedMessages,
@@ -18,7 +24,7 @@ import { createResponse } from "../helper/responseHelper.js";
 export const createPayment = async (data) => {
     try {
 
-        const customer = await CustomerModel.findById(data.customerId);
+        const customer = await Customer.findById(data.customerId);
 
         if (!customer) {
             return createResponse(statusCodes.BAD_REQUEST, notFound.CUSTOMER);
@@ -27,21 +33,16 @@ export const createPayment = async (data) => {
         const bookingId = data.bookingId;
 
         if (bookingId) {
-            const booking = await BookingModel.findById(bookingId);
+            const booking = await Booking.findById(bookingId);
             if (!booking) {
                 return createResponse(statusCodes.BAD_REQUEST, notFound.BOOKING);
             }
 
-            // if (customer.role === 'guest') {
-            // booking.bookingStatus = 'completed';
-            booking.paymentStatus = 'paid';
-            await booking.save();
-            // }
+            await Booking.updateById(bookingId, { paymentStatus: "paid" });
         }
 
 
-        const newPayment = new PaymentModel(data);
-        const saved = await newPayment.save();
+        const saved = await Payment.create(data);
 
 
         return createResponse(
@@ -63,9 +64,9 @@ export const createPayment = async (data) => {
 //Get All Payments
 export const getPayments = async () => {
     try {
-        const payments = await PaymentModel.find({ isDeleted: false })
-            .populate("customerId")
-            .populate("bookingId");
+        const payments = await Payment.find({ isDeleted: false });
+        await populate(payments, "customerId", Customer);
+        await populate(payments, "bookingId", Booking);
         return createResponse(statusCodes.OK, null, payments);
 
     } catch (error) {
@@ -78,18 +79,16 @@ export const getPayments = async () => {
 // Get Single Payment by ID
 export const getPaymentById = async (id) => {
     try {
-        const payment = await PaymentModel.findOne({ _id: id, isDeleted: false })
-            // .populate("customerId")
-            // .populate("bookingId");
-            .populate("customerId")
-            .populate({
-                path: "bookingId",
-                populate: [
-                    { path: "course", model: "Course" },
-                    { path: "slotIds", model: "IndividualSlot" },
-                    { path: "caddyId", model: "employee" }
-                ]
-            });
+        const found = await Payment.findById(id);
+        const payment = found && found.isDeleted === false ? found : null;
+        await populate(payment, "customerId", Customer);
+        await populate(payment, "bookingId", Booking, {
+            populate: [
+                { path: "course", model: Course },
+                { path: "slotIds", model: IndividualSlot },
+                { path: "caddyId", model: Employee },
+            ],
+        });
 
         if (!payment) {
             return createResponse(statusCodes.NOT_FOUND, notFound.PAYMENT);
@@ -111,11 +110,11 @@ export const getPaymentById = async (id) => {
 // Update Payment
 export const updatePayment = async (id, data) => {
     try {
-        const payment = await PaymentModel.findOneAndUpdate(
-            { _id: id, isDeleted: false },
-            data,
-            { new: true }
-        );
+        const existing = await Payment.findById(id);
+        const payment =
+            existing && existing.isDeleted === false
+                ? await Payment.updateById(id, data)
+                : null;
 
         if (!payment) {
             return createResponse(statusCodes.NOT_FOUND, notFound.PAYMENT);
@@ -137,11 +136,11 @@ export const updatePayment = async (id, data) => {
 // Delete Payment (Soft Delete)
 export const deletePayment = async (id) => {
     try {
-        const payment = await PaymentModel.findOneAndUpdate(
-            { _id: id, isDeleted: false },
-            { isDeleted: true },
-            { new: true }
-        );
+        const existing = await Payment.findById(id);
+        const payment =
+            existing && existing.isDeleted === false
+                ? await Payment.updateById(id, { isDeleted: true })
+                : null;
 
         if (!payment) {
             return createResponse(statusCodes.NOT_FOUND, notFound.PAYMENT);

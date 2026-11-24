@@ -1,6 +1,5 @@
-import CustomerModel from "../Modals/CustomerModal.js";
-import MembershipPlanModel from "../Modals/MembershipPlanModal.js";
-import UserModel from "../Modals/User.js";
+import { Customer, MembershipPlan, User } from "../db/models.js";
+import { populate } from "../db/populate.js";
 import bcrypt from "bcryptjs";
 import {
   AddedFailedMessages,
@@ -20,7 +19,10 @@ export const createCustomer = async (data) => {
   try {
     const { password, ...customerData } = data;
 
-    const existingCustomer = await CustomerModel.findOne({ phone: customerData.phone });
+    const existingCustomer =
+      customerData.phone === undefined || customerData.phone === null
+        ? null
+        : await Customer.findOne({ phone: String(customerData.phone) });
 
     if (existingCustomer) {
       return createResponse(
@@ -29,7 +31,7 @@ export const createCustomer = async (data) => {
       );
     }
 
-    const plan = await MembershipPlanModel.findById(customerData.plan);
+    const plan = await MembershipPlan.findById(customerData.plan);
 
     if (!plan) {
       return createResponse(statusCodes.BAD_REQUEST, notFound.PLAN);
@@ -41,15 +43,14 @@ export const createCustomer = async (data) => {
 
     customerData.expiryDate = expiryDate;
 
-    const newCustomer = new CustomerModel(customerData);
-    const saved = await newCustomer.save();
+    const saved = await Customer.create(customerData);
 
     // Create a login User account for this member
     if (saved && customerData.email && password) {
       try {
         const nameParts = String(customerData.name || "Member User").trim().split(/\s+/).filter(Boolean);
         const hashedPassword = await bcrypt.hash(password, 10);
-        await UserModel.create({
+        await User.create({
           firstName: nameParts[0] || "Member",
           lastName: nameParts.slice(1).join(" ") || nameParts[0] || "User",
           email: String(customerData.email).trim().toLowerCase(),
@@ -60,7 +61,7 @@ export const createCustomer = async (data) => {
         });
       } catch (userErr) {
         console.error("Error creating login user for member:", userErr);
-        await CustomerModel.findByIdAndDelete(saved._id);
+        await Customer.deleteById(saved._id);
         return createResponse(
           statusCodes.INTERNAL_SERVER_ERROR,
           "Could not create a login account for this member. Please try again."
@@ -85,8 +86,8 @@ export const createCustomer = async (data) => {
 // GET
 export const getCustomer = async () => {
   try {
-    const customer = await CustomerModel.find()
-      .populate("plan", "title");
+    const customer = await Customer.find();
+    await populate(customer, "plan", MembershipPlan, { select: "title" });
 
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, customer);
   } catch (err) {
@@ -100,7 +101,8 @@ export const getCustomer = async () => {
 // GET Single Customer by ID
 export const getCustomerById = async (id) => {
   try {
-    const customer = await CustomerModel.findById(id).populate("plan", "title");
+    const customer = await Customer.findById(id);
+    await populate(customer, "plan", MembershipPlan, { select: "title" });
     if (!customer) {
       return createResponse(statusCodes.NOT_FOUND, notFound.CUSTOMER);
     }
@@ -118,7 +120,7 @@ export const updateCustomer = async (id, data) => {
   try {
     let updatedData = { ...data };
 
-    const existingCustomer = await CustomerModel.findById(id);
+    const existingCustomer = await Customer.findById(id);
     if (!existingCustomer) {
       return createResponse(statusCodes.NOT_FOUND, notFound.CUSTOMER);
     }
@@ -147,7 +149,7 @@ export const updateCustomer = async (id, data) => {
           return createResponse(statusCodes.NOT_FOUND, notFound.MEMBERSHIP_PLAN);
         }
 
-        const plan = await MembershipPlanModel.findById(planId);
+        const plan = await MembershipPlan.findById(planId);
         if (!plan) {
           return createResponse(statusCodes.NOT_FOUND, notFound.MEMBERSHIP_PLAN);
         }
@@ -167,9 +169,7 @@ export const updateCustomer = async (id, data) => {
       updatedData.status = normalized;
     }
 
-    const updated = await CustomerModel.findByIdAndUpdate(id, updatedData, {
-      new: true,
-    });
+    const updated = await Customer.updateById(id, updatedData);
 
     if (!updated) {
       return createResponse(statusCodes.NOT_FOUND, notFound.CUSTOMER);
@@ -195,11 +195,7 @@ export const updateCustomerStatus = async (id, status) => {
       return createResponse(statusCodes.BAD_REQ, "Invalid customer status");
     }
 
-    const updated = await CustomerModel.findByIdAndUpdate(
-      id,
-      { status: normalized },
-      { new: true }
-    );
+    const updated = await Customer.updateById(id, { status: normalized });
 
     if (!updated) {
       return createResponse(statusCodes.NOT_FOUND, notFound.CUSTOMER);
@@ -221,13 +217,13 @@ export const updateCustomerStatus = async (id, status) => {
 // DELETE Customer by ID
 export const deleteCustomer = async (id) => {
   try {
-    const deleted = await CustomerModel.findByIdAndDelete(id);
+    const deleted = await Customer.deleteById(id);
     if (!deleted) {
       return createResponse(statusCodes.NOT_FOUND, notFound.CUSTOMER);
     }
     // Also remove the login User account for this member
     if (deleted.email) {
-      await UserModel.deleteOne({ email: deleted.email, role: "Member" });
+      await User.table.deleteMany({ where: { email: deleted.email, role: "Member" } });
     }
     return createResponse(
       statusCodes.OK,

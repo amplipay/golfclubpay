@@ -1,4 +1,4 @@
-import UserModel from "../Modals/User.js";
+import { User, iEquals } from "../db/models.js";
 import bcrypt from "bcryptjs";
 import {
     commonMessage,
@@ -22,8 +22,7 @@ export const loginUser = async (data) => {
             );
         }
 
-        const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const user = await UserModel.findOne({ email: new RegExp(`^${escaped}$`, "i") });
+        const user = await User.findOne({ email: iEquals(email) });
 
         if (!user) {
             return createResponse(statusCodes.NOT_FOUND, notFount.USER);
@@ -47,7 +46,7 @@ export const loginUser = async (data) => {
         }
 
         const token = generateToken(user);
-        const userSafe = user.toObject();
+        const userSafe = { ...user };
         delete userSafe.password;
         return createResponse(
             statusCodes.CREATED,
@@ -65,7 +64,7 @@ export const loginUser = async (data) => {
 
 export const getUserById = async (id) => {
     try {
-        const user = await UserModel.findById(id);
+        const user = await User.findById(id);
         if (!user) {
             return createResponse(statusCodes.NOT_FOUND, 'User not found');
         }
@@ -80,7 +79,7 @@ export const getUserById = async (id) => {
 
 export const editUserProfileData = async (id, data) => {
     try {
-        const user = await UserModel.findById(id);
+        const user = await User.findById(id);
         if (!user) {
             return createResponse(statusCodes.NOT_FOUND, 'User not found');
         }
@@ -91,9 +90,7 @@ export const editUserProfileData = async (id, data) => {
             data.password = await bcrypt.hash(data.password, salt);
         }
 
-        const updatedUser = await UserModel.findByIdAndUpdate(id, data, {
-            new: true,
-        });
+        const updatedUser = await User.updateById(id, data);
 
         return createResponse(statusCodes.OK, 'Profile Data Updated Successfully', updatedUser);
     } catch (err) {
@@ -113,7 +110,7 @@ export const changePassword = async (id, data) => {
             return createResponse(statusCodes.BAD_REQ, 'Current password and new password are required');
         }
 
-        const user = await UserModel.findById(id);
+        const user = await User.findById(id);
         if (!user) {
             return createResponse(statusCodes.NOT_FOUND, 'User not found');
         }
@@ -126,7 +123,7 @@ export const changePassword = async (id, data) => {
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
 
-        await UserModel.findByIdAndUpdate(id, { password: hashedPassword });
+        await User.updateById(id, { password: hashedPassword });
 
         return createResponse(statusCodes.OK, 'Password changed successfully');
     } catch (err) {

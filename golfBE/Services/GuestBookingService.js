@@ -1,4 +1,5 @@
-import BookingModel from "../Modals/GuestBookingModal.js";
+import { Booking, Course, Customer } from "../db/models.js";
+import { populate } from "../db/populate.js";
 import {
   AddedFailedMessages,
   AddedsuccessMessages,
@@ -15,8 +16,7 @@ import { createResponse } from "../helper/responseHelper.js";
 // CREATE
 export const createGuestBooking = async (data) => {
   try {
-    const newGuest = new BookingModel(data);
-    const saved = await newGuest.save();
+    const saved = await Booking.create(data);
     return createResponse(
       statusCodes.CREATED,
       AddedsuccessMessages.GUEST,
@@ -32,9 +32,9 @@ export const createGuestBooking = async (data) => {
 
 export const getAllGuestBookings = async () => {
   try {
-    const bookings = await BookingModel.find()
-      .populate("course", "name")
-      .populate("memberId", "name email phone");
+    // The old code also asked for "memberId", which bookings don't have.
+    const bookings = await Booking.find();
+    await populate(bookings, "course", Course, { select: "name" });
     return createResponse(statusCodes.SUCCESS, null, bookings);
   } catch (err) {
     return createResponse(
@@ -46,9 +46,9 @@ export const getAllGuestBookings = async () => {
 
 export const getGuestBookingById = async (id) => {
   try {
-    const booking = await BookingModel.findById(id)
-      .populate("course", "name")
-      .populate("customerId", "name email phone status");
+    const booking = await Booking.findById(id);
+    await populate(booking, "course", Course, { select: "name" });
+    await populate(booking, "customerId", Customer, { select: "name email phone status" });
 
 
     if (!booking) {
@@ -65,9 +65,7 @@ export const getGuestBookingById = async (id) => {
 
 export const updateGuestBooking = async (id, data) => {
   try {
-    const updatedBooking = await BookingModel.findByIdAndUpdate(id, data, {
-      new: true,
-    });
+    const updatedBooking = await Booking.updateById(id, data);
     if (!updatedBooking) {
       return createResponse(statusCodes.NOT_FOUND, notFount.GUEST);
     }
@@ -86,7 +84,7 @@ export const updateGuestBooking = async (id, data) => {
 
 export const deleteGuestBooking = async (id) => {
   try {
-    const deleted = await BookingModel.findByIdAndDelete(id);
+    const deleted = await Booking.deleteById(id);
     if (!deleted) {
       return createResponse(statusCodes.NOT_FOUND, notFount.GUEST);
     }

@@ -1,4 +1,4 @@
-import ProductModel from "../Modals/ProductModal.js";
+import { Product } from "../db/models.js";
 import {
     AddedFailedMessages,
     AddedsuccessMessages,
@@ -14,8 +14,7 @@ import { commonMessage } from "../Core/messages.js";
 
 export const createProduct = async (data) => {
     try {
-        const newProduct = new ProductModel(data);
-        const saved = await newProduct.save();
+        const saved = await Product.create(data);
         return createResponse(
             statusCodes.CREATED,
             AddedsuccessMessages.PRODUCT_ADDED,
@@ -32,7 +31,7 @@ export const createProduct = async (data) => {
 
 export const getAllProducts = async () => {
     try {
-        const products = await ProductModel.find();
+        const products = await Product.find();
         return createResponse(
             statusCodes.OK,
             commonMessage.SUCCESS,
@@ -49,7 +48,7 @@ export const getAllProducts = async () => {
 
 export const getProductById = async (id) => {
     try {
-        const product = await ProductModel.findById(id);
+        const product = await Product.findById(id);
         if (!product) {
             return createResponse(statusCodes.NOT_FOUND, errorMessages.NOT_FOUND);
         }
@@ -69,9 +68,7 @@ export const getProductById = async (id) => {
 
 export const updateProduct = async (id, data) => {
     try {
-        const updated = await ProductModel.findByIdAndUpdate(id, data, {
-            new: true,
-        });
+        const updated = await Product.updateById(id, data);
         if (!updated) {
             return createResponse(statusCodes.NOT_FOUND, errorMessages.NOT_FOUND);
         }
@@ -91,11 +88,7 @@ export const updateProduct = async (id, data) => {
 
 export const updateStock = async (id, stock) => {
     try {
-        const updated = await ProductModel.findByIdAndUpdate(
-            id,
-            { stock },
-            { new: true }
-        );
+        const updated = await Product.updateById(id, { stock });
         if (!updated) {
             return createResponse(statusCodes.NOT_FOUND, errorMessages.NOT_FOUND);
         }
@@ -115,7 +108,7 @@ export const updateStock = async (id, stock) => {
 
 export const deleteProduct = async (id) => {
     try {
-        const deleted = await ProductModel.findByIdAndDelete(id);
+        const deleted = await Product.deleteById(id);
         if (!deleted) {
             return createResponse(statusCodes.NOT_FOUND, errorMessages.NOT_FOUND);
         }

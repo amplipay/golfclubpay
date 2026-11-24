@@ -1,5 +1,12 @@
-import BookingModel from "../Modals/GuestBookingModal.js";
-import IndividualSlotModel from "../Modals/IndividualSlots.js";
+import {
+  Booking,
+  Course,
+  Customer,
+  Employee,
+  IndividualSlot,
+  MembershipPlan,
+} from "../db/models.js";
+import { populate } from "../db/populate.js";
 import {
   AddedFailedMessages,
   AddedsuccessMessages,
@@ -12,10 +19,6 @@ import {
 } from "../Core/messages.js";
 import { statusCodes } from "../Core/constant.js";
 import { createResponse } from "../helper/responseHelper.js";
-import CustomerModel from "../Modals/CustomerModal.js";
-import mongoose from "mongoose";
-import employeeModel from "../Modals/StaffModal.js";
-import MembershipPlanModel from "../Modals/MembershipPlanModal.js";
 
 export const createBooking = async (data) => {
   try {
@@ -23,7 +26,10 @@ export const createBooking = async (data) => {
 
     // Guest flow: Create customer if no customerId
     if (!customerId) {
-      const existingCustomer = await CustomerModel.findOne({ phone: data.phone });
+      const existingCustomer =
+        data.phone === undefined || data.phone === null
+          ? null
+          : await Customer.findOne({ phone: String(data.phone) });
 
       if (existingCustomer) {
         return createResponse(
@@ -32,7 +38,7 @@ export const createBooking = async (data) => {
         );
       }
 
-      const newCustomer = new CustomerModel({
+      const savedCustomer = await Customer.create({
         role: data.role,
         name: data.name,
         email: data.email,
@@ -41,8 +47,6 @@ export const createBooking = async (data) => {
         govId: data.govId,
         startDate: data.bookingDate,
       });
-
-      const savedCustomer = await newCustomer.save();
       customerId = savedCustomer._id;
     }
 
@@ -50,17 +54,17 @@ export const createBooking = async (data) => {
     // Get totalAmount
     let totalAmount = 0;
 
-    const customer = await CustomerModel.findById(customerId);
+    const customer = await Customer.findById(customerId);
 
     if (customer?.role === 'member') {
-      const plan = await MembershipPlanModel.findById(customer.plan);
+      const plan = await MembershipPlan.findById(customer.plan);
       totalAmount = plan.price;
     } else {
       totalAmount = data.amount || 0;
     }
 
     // Step 1: Create booking
-    const newBooking = new BookingModel({
+    const savedBooking = await Booking.create({
       customerId: customerId,
       course: data.course,
       groupSize: data.groupSize,
@@ -71,8 +75,6 @@ export const createBooking = async (data) => {
       paymentMode: data.paymentMode || "",
       totalAmount: totalAmount,
     });
-
-    const savedBooking = await newBooking.save();
 
     return createResponse(
       statusCodes.CREATED,
@@ -90,10 +92,10 @@ export const createBooking = async (data) => {
 
 export const getAllBookings = async () => {
   try {
-    const bookings = await BookingModel.find()
-      .populate("customerId")
-      .populate("course", "name")
-      .populate("slotIds");
+    const bookings = await Booking.find();
+    await populate(bookings, "customerId", Customer);
+    await populate(bookings, "course", Course, { select: "name" });
+    await populate(bookings, "slotIds", IndividualSlot);
     return createResponse(statusCodes.OK, commonMessage.SUCCESS, bookings);
   } catch (err) {
     return createResponse(
@@ -105,7 +107,7 @@ export const getAllBookings = async () => {
 
 export const updateGuestBooking = async (id, data) => {
   try {
-    const booking = await BookingModel.findById(id);
+    const booking = await Booking.findById(id);
     if (!booking) {
       return createResponse(
         statusCodes.NOT_FOUND,
@@ -113,7 +115,7 @@ export const updateGuestBooking = async (id, data) => {
       );
     }
 
-    const customer = await CustomerModel.findById(booking.customerId);
+    const customer = await Customer.findById(booking.customerId);
     const isGuest = customer?.role === "guest";
 
     // Member booking update (tee-time form)
@@ -121,10 +123,10 @@ export const updateGuestBooking = async (id, data) => {
       const bookingUpdate = {};
 
       if (data.course) {
-        bookingUpdate.course = new mongoose.Types.ObjectId(data.course);
+        bookingUpdate.course = data.course;
       }
       if (data.customerId) {
-        bookingUpdate.customerId = new mongoose.Types.ObjectId(data.customerId);
+        bookingUpdate.customerId = data.customerId;
       }
       if (data.caddyCart !== undefined) {
         bookingUpdate.caddyCart =
@@ -137,11 +139,7 @@ export const updateGuestBooking = async (id, data) => {
         bookingUpdate.groupSize = Number(data.groupSize);
       }
 
-      const updatedBooking = await BookingModel.findByIdAndUpdate(
-        id,
-        bookingUpdate,
-        { new: true }
-      );
+      const updatedBooking = await Booking.updateById(id, bookingUpdate);
 
       return createResponse(
         statusCodes.OK,
@@ -159,9 +157,7 @@ export const updateGuestBooking = async (id, data) => {
     if (data.bookingDate !== undefined) customerUpdate.startDate = data.bookingDate;
 
     if (Object.keys(customerUpdate).length) {
-      await CustomerModel.findByIdAndUpdate(booking.customerId, customerUpdate, {
-        new: true,
-      });
+      await Customer.updateById(booking.customerId, customerUpdate);
     }
 
     let newSlot = null;
@@ -175,17 +171,13 @@ export const updateGuestBooking = async (id, data) => {
     if (newSlot?._id) {
       const previousSlotId = booking.slotId || booking.slotIds?.[0];
       if (previousSlotId && previousSlotId.toString() !== newSlot._id.toString()) {
-        await IndividualSlotModel.findByIdAndUpdate(previousSlotId, {
-          status: "available",
-        });
-        await IndividualSlotModel.findByIdAndUpdate(newSlot._id, {
-          status: "booked",
-        });
+        await IndividualSlot.updateById(previousSlotId, { status: "available" });
+        await IndividualSlot.updateById(newSlot._id, { status: "booked" });
       }
 
       const bookingUpdate = {
         course: data.course
-          ? new mongoose.Types.ObjectId(data.course)
+          ? data.course
           : booking.course,
         startTime: newSlot.start,
         endTime: newSlot.end,
@@ -209,14 +201,10 @@ export const updateGuestBooking = async (id, data) => {
           data.paymentMode !== undefined ? data.paymentMode : booking.paymentMode,
         amount:
           data.amount !== undefined ? Number(data.amount) : booking.amount,
-        slotIds: [new mongoose.Types.ObjectId(newSlot._id)],
+        slotIds: [newSlot._id],
       };
 
-      const updatedBooking = await BookingModel.findByIdAndUpdate(
-        id,
-        bookingUpdate,
-        { new: true }
-      );
+      const updatedBooking = await Booking.updateById(id, bookingUpdate);
 
       return createResponse(
         statusCodes.OK,
@@ -227,7 +215,7 @@ export const updateGuestBooking = async (id, data) => {
 
     const bookingUpdate = {
       course: data.course
-        ? new mongoose.Types.ObjectId(data.course)
+        ? data.course
         : booking.course,
       groupSize:
         data.groupSize !== undefined ? Number(data.groupSize) : booking.groupSize,
@@ -242,11 +230,7 @@ export const updateGuestBooking = async (id, data) => {
       amount: data.amount !== undefined ? Number(data.amount) : booking.amount,
     };
 
-    const updatedBooking = await BookingModel.findByIdAndUpdate(
-      id,
-      bookingUpdate,
-      { new: true }
-    );
+    const updatedBooking = await Booking.updateById(id, bookingUpdate);
 
     return createResponse(
       statusCodes.OK,
@@ -264,7 +248,7 @@ export const updateGuestBooking = async (id, data) => {
 
 export const cancelGuestBooking = async (id) => {
   try {
-    const booking = await BookingModel.findById(id);
+    const booking = await Booking.findById(id);
 
     if (!booking) {
       return createResponse(
@@ -274,25 +258,17 @@ export const cancelGuestBooking = async (id) => {
     }
 
     if (booking.slotIds?.length) {
-      await IndividualSlotModel.updateMany(
-        { _id: { $in: booking.slotIds } },
-        { status: "available" }
-      );
-    } else if (booking.slotId) {
-      await IndividualSlotModel.findByIdAndUpdate(booking.slotId, {
-        status: "available",
+      await IndividualSlot.table.updateMany({
+        where: { id: { in: booking.slotIds } },
+        data: { status: "available" },
       });
     }
 
-    await BookingModel.findByIdAndDelete(id);
+    await Booking.deleteById(id);
 
-    const customer = await CustomerModel.findById(booking.customerId);
+    const customer = await Customer.findById(booking.customerId);
     if (customer?.role === "guest") {
-      await CustomerModel.findByIdAndUpdate(
-        booking.customerId,
-        { status: "INACTIVE" },
-        { new: true }
-      );
+      await Customer.updateById(booking.customerId, { status: "INACTIVE" });
     }
 
     return createResponse(
@@ -327,7 +303,7 @@ export const assignSlot = async (data) => {
 
     // Step 1: Validate all slots
     for (const slotItem of slots) {
-      const slot = await IndividualSlotModel.findById(slotItem._id);
+      const slot = await IndividualSlot.findById(slotItem?._id);
       if (!slot) {
         return createResponse(statusCodes.NOT_FOUND, 'Slot not found');
       }
@@ -339,7 +315,7 @@ export const assignSlot = async (data) => {
     // Step 2: Mark slots as booked
     await Promise.all(
       slots.map((slotItem) =>
-        IndividualSlotModel.findByIdAndUpdate(slotItem._id, {
+        IndividualSlot.updateById(slotItem._id, {
           status: "booked",
           customerId: data.customerId._id,
         })
@@ -349,14 +325,14 @@ export const assignSlot = async (data) => {
     // Step 3: Update booking with slotIds
     const slotIds = slots.map((s) => s._id);
 
-    await BookingModel.findByIdAndUpdate(data._id, {
+    await Booking.updateById(data._id, {
       slotIds: slotIds,
       bookingType: data.bookingType,
       bookingStatus: "confirmed",
     });
 
     // Step 4: Ensure customer is ACTIVE
-    await CustomerModel.findByIdAndUpdate(data.customerId._id, { status: "ACTIVE" });
+    await Customer.updateById(data.customerId._id, { status: "ACTIVE" });
 
     return createResponse(statusCodes.CREATED, "Slot(s) assigned successfully");
   } catch (err) {
@@ -370,17 +346,13 @@ export const assignSlot = async (data) => {
 
 export const getBookingDataById = async (id) => {
   try {
-    const booking = await BookingModel.findById(id)
-      .populate("course", "name")
-      // .populate("customerId")
-      .populate({
-        path: "customerId",
-        populate: [
-          { path: "plan", model: "MembershipPlan" }
-        ]
-      })
-      .populate("slotIds")
-      .populate("caddyId", "name");
+    const booking = await Booking.findById(id);
+    await populate(booking, "course", Course, { select: "name" });
+    await populate(booking, "customerId", Customer, {
+      populate: [{ path: "plan", model: MembershipPlan }],
+    });
+    await populate(booking, "slotIds", IndividualSlot);
+    await populate(booking, "caddyId", Employee, { select: "name" });
     if (!booking) {
       return createResponse(statusCodes.NOT_FOUND, notFount.BOOKING);
     }
@@ -403,7 +375,7 @@ export const updateBookingSlotById = async (bookingId, previousSlotId, newSlotId
     }
 
     // 1. Find booking
-    const booking = await BookingModel.findById(bookingId);
+    const booking = await Booking.findById(bookingId);
     if (!booking) {
       return createResponse(
         statusCodes.NOT_FOUND,
@@ -412,10 +384,10 @@ export const updateBookingSlotById = async (bookingId, previousSlotId, newSlotId
     }
 
     // 2. Free the previous slot
-    await IndividualSlotModel.findByIdAndUpdate(previousSlotId, { status: "available" });
+    await IndividualSlot.updateById(previousSlotId, { status: "available" });
 
     // 3. Book the new slot
-    const newSlot = await IndividualSlotModel.findById(newSlotId);
+    const newSlot = await IndividualSlot.findById(newSlotId);
 
     if (!newSlot) {
       return createResponse(
@@ -423,27 +395,27 @@ export const updateBookingSlotById = async (bookingId, previousSlotId, newSlotId
         notFount.SLOT || 'New slot not found',
       );
     }
-    newSlot.status = "booked";
-    await newSlot.save();
+    await IndividualSlot.updateById(newSlotId, { status: "booked" });
 
     // 4. Update booking (replace old with new at the same position)
-    const index = booking.slotIds.findIndex(
-      (id) => id.toString() === previousSlotId
+    const slotIds = [...booking.slotIds];
+    const index = slotIds.findIndex(
+      (id) => id.toString() === String(previousSlotId).toLowerCase()
     );
 
     if (index !== -1) {
-      booking.slotIds[index] = newSlotId; // replace at same position
-    } else if (!booking.slotIds.includes(newSlotId)) {
+      slotIds[index] = newSlotId; // replace at same position
+    } else if (!slotIds.includes(String(newSlotId).toLowerCase())) {
       // fallback: if old slot not found, just add new one
-      booking.slotIds.push(newSlotId);
+      slotIds.push(newSlotId);
     }
 
-    await booking.save();
+    const updatedBooking = await Booking.updateById(bookingId, { slotIds });
 
     return createResponse(
       statusCodes.OK,
       UpdatedsuccessMessages.SLOT,
-      booking
+      updatedBooking
     );
   } catch (err) {
     console.error("Error in updateBookingSlotById:", err);
@@ -464,7 +436,7 @@ export const cancelBookingSlotById = async (bookingId, slotId) => {
     }
 
     // Step 1: Update slot status to "available"
-    const slot = await IndividualSlotModel.findById(slotId);
+    const slot = await IndividualSlot.findById(slotId);
     if (!slot) {
       return createResponse(
         statusCodes.NOT_FOUND,
@@ -472,12 +444,10 @@ export const cancelBookingSlotById = async (bookingId, slotId) => {
       );
     }
 
-    slot.status = "available";
-    slot.customerId = null;
-    await slot.save();
+    await IndividualSlot.updateById(slotId, { status: "available", customerId: null });
 
     // Step 2: Remove slotId from booking.slotIds array
-    const booking = await BookingModel.findById(bookingId);
+    const booking = await Booking.findById(bookingId);
 
     if (!booking) {
       return createResponse(
@@ -486,25 +456,22 @@ export const cancelBookingSlotById = async (bookingId, slotId) => {
       );
     }
 
-    booking.slotIds = booking.slotIds.filter(
-      (id) => id.toString() !== slotId.toString()
-    );
-
+    const changes = {
+      slotIds: booking.slotIds.filter(
+        (id) => id.toString() !== slotId.toString().toLowerCase()
+      ),
+    };
 
     // Step 3: If bookingType is "daily"
     if (booking.bookingType === "daily") {
-      booking.bookingStatus = "canceled";
+      changes.bookingStatus = "canceled";
 
       // Step 3.1: Also update the related customer's status to "INACTIVE"
       if (booking.customerId) {
-        await CustomerModel.findByIdAndUpdate(
-          booking.customerId,
-          { status: "INACTIVE" },
-          { new: true }
-        );
+        await Customer.updateById(booking.customerId, { status: "INACTIVE" });
       }
     }
-    await booking.save();
+    await Booking.updateById(bookingId, changes);
 
     return createResponse(
       statusCodes.OK,
@@ -529,7 +496,7 @@ export const cancelBookingOfGuest = async (bookingId, slotId) => {
     }
 
     // Step 1: Update slot status to "available"
-    const slot = await IndividualSlotModel.findById(slotId);
+    const slot = await IndividualSlot.findById(slotId);
     if (!slot) {
       return createResponse(
         statusCodes.NOT_FOUND,
@@ -537,12 +504,10 @@ export const cancelBookingOfGuest = async (bookingId, slotId) => {
       );
     }
 
-    slot.status = "available";
-    slot.customerId = null;
-    await slot.save();
+    await IndividualSlot.updateById(slotId, { status: "available", customerId: null });
 
 
-    const booking = await BookingModel.findById(bookingId);
+    const booking = await Booking.findById(bookingId);
     if (!booking) {
       return createResponse(
         statusCodes.NOT_FOUND,
@@ -553,22 +518,16 @@ export const cancelBookingOfGuest = async (bookingId, slotId) => {
 
 
     // Step 2: Remove slotId from booking.slotIds and update status
-    await BookingModel.findByIdAndUpdate(
-      bookingId,
-      {
-        $pull: { slotIds: slotId },
-        isDeleted: true,
-        bookingStatus: "canceled"
-      },
-      { new: true }
-    );
+    await Booking.updateById(bookingId, {
+      slotIds: booking.slotIds.filter(
+        (id) => id.toString() !== slotId.toString().toLowerCase()
+      ),
+      isDeleted: true,
+      bookingStatus: "canceled",
+    });
 
     // Step 3: Update customer status to INACTIVE
-    await CustomerModel.findByIdAndUpdate(
-      booking.customerId,
-      { status: "INACTIVE" },
-      { new: true }
-    );
+    await Customer.updateById(booking.customerId, { status: "INACTIVE" });
 
     return createResponse(
       statusCodes.OK,
@@ -585,7 +544,7 @@ export const cancelBookingOfGuest = async (bookingId, slotId) => {
 
 export const assignCaddyToBooking = async (bookingId, caddyId) => {
   try {
-    const booking = await BookingModel.findById(bookingId);
+    const booking = await Booking.findById(bookingId);
     if (!booking) {
       return createResponse(
         statusCodes.BAD_REQUEST,
@@ -593,9 +552,7 @@ export const assignCaddyToBooking = async (bookingId, caddyId) => {
       );
     }
 
-    const caddy = await employeeModel.findOne({
-      _id: caddyId,
-    });
+    const caddy = await Employee.findById(caddyId);
 
     if (!caddy) {
       return createResponse(
@@ -604,16 +561,9 @@ export const assignCaddyToBooking = async (bookingId, caddyId) => {
       );
     }
 
-    const updatedBooking = await BookingModel.findByIdAndUpdate(
-      bookingId,
-      { caddyId },
-      { new: true }
-    );
+    const updatedBooking = await Booking.updateById(bookingId, { caddyId });
 
-    await employeeModel.findByIdAndUpdate(
-      caddyId,
-      { availabilityStatus: "assigned" }
-    );
+    await Employee.updateById(caddyId, { availabilityStatus: "assigned" });
 
     return createResponse(
       statusCodes.CREATED,
@@ -641,7 +591,7 @@ export const updateBookingStatus = async (id, bookingStatus) => {
       );
     }
 
-    const booking = await BookingModel.findById(id);
+    const booking = await Booking.findById(id);
     if (!booking) {
       return createResponse(
         statusCodes.NOT_FOUND,
@@ -649,11 +599,7 @@ export const updateBookingStatus = async (id, bookingStatus) => {
       );
     }
 
-    const updatedBooking = await BookingModel.findByIdAndUpdate(
-      id,
-      { bookingStatus },
-      { new: true }
-    );
+    const updatedBooking = await Booking.updateById(id, { bookingStatus });
 
     return createResponse(
       statusCodes.OK,

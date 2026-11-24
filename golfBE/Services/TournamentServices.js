@@ -1,5 +1,5 @@
-import TournamentModel from "../Modals/TournamentModal.js";
-import PlayerModel from "../Modals/PlayerModal.js";
+import { Course, Player, Tournament } from "../db/models.js";
+import { populate } from "../db/populate.js";
 import {
     AddedFailedMessages,
     AddedsuccessMessages,
@@ -15,8 +15,7 @@ import { createResponse } from "../helper/responseHelper.js";
 
 export const createTournament = async (data) => {
     try {
-        const newTournament = new TournamentModel(data);
-        const saved = await newTournament.save();
+        const saved = await Tournament.create(data);
 
         return createResponse(
             statusCodes.CREATED,
@@ -35,9 +34,9 @@ export const createTournament = async (data) => {
 
 export const getAllTournaments = async () => {
     try {
-        const tournaments = await TournamentModel.find()
-            .populate("course")
-            .populate("participants");
+        const tournaments = await Tournament.find();
+        await populate(tournaments, "course", Course);
+        await populate(tournaments, "participants", Player);
 
         return createResponse(
             statusCodes.OK,
@@ -55,9 +54,9 @@ export const getAllTournaments = async () => {
 
 export const getTournamentById = async (id) => {
     try {
-        const tournament = await TournamentModel.findById(id)
-            .populate("course")
-            .populate("participants");
+        const tournament = await Tournament.findById(id);
+        await populate(tournament, "course", Course);
+        await populate(tournament, "participants", Player);
 
         if (!tournament) {
             return createResponse(
@@ -82,9 +81,7 @@ export const getTournamentById = async (id) => {
 
 export const updateTournament = async (id, data) => {
     try {
-        const updated = await TournamentModel.findByIdAndUpdate(id, data, {
-            new: true
-        });
+        const updated = await Tournament.updateById(id, data);
 
         if (!updated) {
             return createResponse(
@@ -109,7 +106,7 @@ export const updateTournament = async (id, data) => {
 
 export const deleteTournament = async (id) => {
     try {
-        const deleted = await TournamentModel.findByIdAndDelete(id);
+        const deleted = await Tournament.deleteById(id);
 
         if (!deleted) {
             return createResponse(
@@ -134,7 +131,7 @@ export const deleteTournament = async (id) => {
 
 export const assignPlayerToTheTournament = async (id, data) => {
     try {
-        const tournament = await TournamentModel.findById(id);
+        const tournament = await Tournament.findById(id);
 
         if (!tournament) {
             return createResponse(
@@ -143,7 +140,10 @@ export const assignPlayerToTheTournament = async (id, data) => {
             );
         }
 
-        const player = await PlayerModel.findOne({ phone: data.phone });
+        const player =
+            data.phone === undefined || data.phone === null
+                ? null
+                : await Player.findOne({ phone: String(data.phone) });
 
         if (!player) {
             return createResponse(
@@ -161,25 +161,29 @@ export const assignPlayerToTheTournament = async (id, data) => {
             );
         }
 
-        tournament.participants.push(player._id);
+        const participants = [...tournament.participants, player._id];
+        const participantsRequired =
+            tournament.participantsRequired > 0
+                ? tournament.participantsRequired - 1
+                : tournament.participantsRequired;
 
-        if (tournament.participantsRequired > 0) {
-            tournament.participantsRequired -= 1;
-        }
-
+        let playerStatus = player.status;
         if (tournament.status === "planned") {
-            player.status = "enrolled";
+            playerStatus = "enrolled";
         } else if (tournament.status === "ongoing") {
-            player.status = "active";
+            playerStatus = "active";
         }
 
-        await player.save();
-        await tournament.save();
+        await Player.updateById(player._id, { status: playerStatus });
+        const updatedTournament = await Tournament.updateById(id, {
+            participants,
+            participantsRequired,
+        });
 
         return createResponse(
             statusCodes.CREATED,
             "Player assigned successfully",
-            tournament
+            updatedTournament
         );
     } catch (err) {
         console.error("Error assigning player to tournament:", err);
@@ -192,7 +196,7 @@ export const assignPlayerToTheTournament = async (id, data) => {
 
 export const changeTournamentStatus = async (id, newStatus) => {
     try {
-        const tournament = await TournamentModel.findById(id);
+        const tournament = await Tournament.findById(id);
 
         if (!tournament) {
             return createResponse(
@@ -201,11 +205,7 @@ export const changeTournamentStatus = async (id, newStatus) => {
             );
         }
 
-        const updatedTournament = await TournamentModel.findByIdAndUpdate(
-            id,
-            { status: newStatus },
-            { new: true }
-        );
+        const updatedTournament = await Tournament.updateById(id, { status: newStatus });
 
         return createResponse(
             statusCodes.OK,
