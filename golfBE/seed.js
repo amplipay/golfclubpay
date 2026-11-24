@@ -387,12 +387,8 @@ async function seed() {
   }
 
   console.log("\n🎉 Seeding complete!\n");
-  console.log("=== Demo Login Credentials ===");
-  console.log("  Super Admin : superadmin@golfclubpay.com / eData@SuperAdmin2026");
-  console.log("  Manager     : manager@golfclubpay.com    / eData@Manager2026");
-  console.log("  Staff       : staff@golfclubpay.com      / eData@Staff2026");
-  console.log("  Member      : member@golfclubpay.com     / eData@Member2026");
-  console.log("==============================\n");
+  console.log("Demo logins: superadmin@, manager@, staff@ and member@golfclubpay.com,");
+  console.log("using the SEED_*_PASSWORD values from .env.");
 
   await mongoose.disconnect();
   process.exit(0);
