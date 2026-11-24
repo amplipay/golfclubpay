@@ -21,12 +21,16 @@ bash setup.sh
 `<TOKEN>` is a GitHub fine-grained personal access token with **Contents: read** on
 `amplipay/golfclubpay` only. The script removes it from the saved git remote.
 
-The script installs Node 22, PM2, MongoDB 8 (auth on, local only), Nginx, a firewall and
+The script installs Node 22, PM2, PostgreSQL (the app's database), MongoDB 8 (only for
+loading the old backup; auth on, local only), Nginx, a firewall and
 Let's Encrypt certificates, generates every `.env` with random secrets, builds all three
 apps and starts them under PM2 as the `golfcrm` user. Generated passwords are written to
 `/root/golfcrm-secrets.txt`.
 
 ## 2. Load the production backup
+
+This restores the MongoDB backup and then copies everything into PostgreSQL with
+`golfBE/scripts/copy-mongo-to-postgres.js`, printing a report of anything it skipped.
 
 Copy `golfcrm-backup.archive.gz` and `golfcrm-uploads.tar.gz` to `/root/` on the server
 (for example with `scp`), then:
@@ -37,6 +41,9 @@ bash /var/www/golfcrm/deploy/staging/restore-backup.sh \
 ```
 
 ## 3. Later deploys
+
+Deploys run `npm run db:migrate` in `golfBE`, so new database migrations are applied
+automatically.
 
 ```bash
 sudo -u golfcrm -H bash /var/www/golfcrm/deploy/staging/deploy.sh
