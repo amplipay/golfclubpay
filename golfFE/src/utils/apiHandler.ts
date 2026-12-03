@@ -92,3 +92,20 @@ export const putFormData = async <T = unknown>(
 
     return res.data;
 };
+
+// --- PRIVATE FILE PREVIEW ---
+/**
+ * A URL an <img> can show for a stored government ID. New IDs live behind
+ * /api/files and need the signed-in user's token, so they are fetched and shown
+ * from a local blob URL. Older values (public /images paths) are used as they are.
+ */
+export const govIdPreviewUrl = async (govId?: string | null): Promise<string | null> => {
+    if (!govId) return null;
+    if (!govId.startsWith('/api/')) return `${process.env.NEXT_PUBLIC_API_IMG_URL}${govId}`;
+    try {
+        const res = await api.get<Blob>(govId.replace(/^\/api\//, ''), { responseType: 'blob' });
+        return URL.createObjectURL(res.data);
+    } catch {
+        return null;
+    }
+};

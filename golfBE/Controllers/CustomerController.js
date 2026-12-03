@@ -1,3 +1,4 @@
+import { govIdPath } from "../middleware/FileHandler.js";
 import * as customerService from "../Services/CustomerService.js";
 import { sendResponse } from "../helper/responseHelper.js";
 
@@ -5,7 +6,7 @@ import { sendResponse } from "../helper/responseHelper.js";
 export const createCustomerController = async (req, res) => {
   try {
     if (req.files && req.files.govId && req.files.govId[0]) {
-      req.body.govId = `/images/${req.files.govId[0].filename}`;
+      req.body.govId = govIdPath(req.files.govId[0].filename);
     }
 
     const result = await customerService.createCustomer(req.body);
@@ -42,7 +43,7 @@ export const updateCustomerController = async (req, res) => {
     const { id } = req.params;
 
     if (req.files && req.files.govId && req.files.govId[0]) {
-      req.body.govId = `/images/${req.files.govId[0].filename}`;
+      req.body.govId = govIdPath(req.files.govId[0].filename);
     }
     const result = await customerService.updateCustomer(id, req.body);
     return sendResponse(res, result);

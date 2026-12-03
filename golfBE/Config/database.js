@@ -22,7 +22,6 @@ const connectDB = async () => {
         firstName: DEFAULT_FIRSTNAME,
         lastName: DEFAULT_LASTNAME,
         email: DEFAULT_EMAIL,
-        // The MongoDB version stored this in plain text; login accepts both.
         password: await bcrypt.hash(DEFAULT_PASSWORD, 10),
         phone: DEFAULT_PHONE,
         address: DEFAULT_ADDRESS,

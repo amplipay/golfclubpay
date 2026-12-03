@@ -1,3 +1,4 @@
+import { govIdPath } from "../middleware/FileHandler.js";
 import * as guestBookingService from "../Services/GuestBookingService.js";
 import { sendResponse } from "../helper/responseHelper.js";
 
@@ -34,7 +35,7 @@ export const createGuestBookingController = async (req, res) => {
   };
 
   if (req.files && req.files.govId && req.files.govId[0]) {
-    data.govId = `/images/${req.files.govId[0].filename}`;
+    data.govId = govIdPath(req.files.govId[0].filename);
   }
 
   const result = await guestBookingService.createGuestBooking(data);
@@ -83,7 +84,7 @@ export const updateGuestBookingController = async (req, res) => {
   };
 
   if (req.files && req.files.govId && req.files.govId[0]) {
-    data.govId = `/images/${req.files.govId[0].filename}`;
+    data.govId = govIdPath(req.files.govId[0].filename);
   }
   const result = await guestBookingService.updateGuestBooking(id, data);
   return sendResponse(res, result);

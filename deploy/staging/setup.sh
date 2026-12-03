@@ -70,7 +70,7 @@ if [ ! -d "$APP_DIR/.git" ]; then
   # Don't leave the token in the saved remote URL.
   git -C "$APP_DIR" remote set-url origin https://github.com/amplipay/golfclubpay.git
 fi
-mkdir -p "$APP_DIR/golfBE/uploads/images"
+mkdir -p "$APP_DIR/golfBE/uploads/images" "$APP_DIR/golfBE/uploads/private/gov-id"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR"
 
 echo "==> Database user and .env files"
@@ -111,6 +111,10 @@ DEFAULT_ADDRESS=
 ENV
   umask 077
   printf 'PostgreSQL user golfcrm password: %s\nMongoDB user golfcrm password: %s\nStaging admin login: %s / %s\n' "$PG_PASS" "$DB_PASS" "$CERT_EMAIL" "$ADMIN_PASS" > "$SECRETS"
+fi
+# The sites allowed to call the API from a browser (added for installs made before this line existed too).
+if ! grep -q '^CORS_ORIGINS=' "$APP_DIR/golfBE/.env"; then
+  echo "CORS_ORIGINS=https://${ADMIN_DOMAIN},https://${LP_DOMAIN}" >> "$APP_DIR/golfBE/.env"
 fi
 cat > "$APP_DIR/golfFE/.env" <<ENV
 NEXT_PUBLIC_API_BASE_URL=https://${API_DOMAIN}/api/

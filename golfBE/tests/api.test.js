@@ -27,6 +27,7 @@ const env = {
   DEFAULT_FIRSTNAME: "Default",
   DEFAULT_EMAIL: "admin@test.local",
   DEFAULT_PASSWORD: "admin-pass",
+  CORS_ORIGINS: "https://admin.test",
 };
 
 let server;
@@ -127,6 +128,78 @@ test("auth: profile, update and change password", async () => {
   const relog = await api("POST", "/auth/login", { email: "super@test.local", password: "super-pass-2" });
   assert.equal(relog.status, 201);
   token = relog.additionalData;
+});
+
+test("security: a user can only read and change their own account, and never their role", async () => {
+  const { User } = await import("../db/models.js");
+  const bcrypt = (await import("bcryptjs")).default;
+  const member = await User.create({
+    firstName: "Mo", email: "mo@test.local", password: await bcrypt.hash("mo-pass", 10), role: "Member",
+  });
+  const saved = token;
+  try {
+    token = (await api("POST", "/auth/login", { email: "mo@test.local", password: "mo-pass" })).additionalData;
+    assert.ok(token);
+
+    // Someone else's account: refused.
+    assert.equal((await api("GET", `/auth/profile/${ids.me}`)).http, 403);
+    assert.equal((await api("PUT", `/auth/update/${ids.me}`, { firstName: "Hacked" })).http, 403);
+    assert.equal(
+      (await api("PUT", `/auth/change-password/${ids.me}`, { currentPassword: "x", newPassword: "y" })).http,
+      403
+    );
+
+    // Own account: role and password can't be set through the profile update.
+    const upd = await api("PUT", `/auth/update/${member._id}`, { firstName: "Moe", role: "SuperAdmin", password: "new" });
+    assert.equal(upd.status, 200);
+    assert.equal(upd.data.firstName, "Moe");
+    assert.equal(upd.data.password, undefined);
+    const row = await User.findById(member._id);
+    assert.equal(row.role, "Member");
+    assert.ok(await bcrypt.compare("mo-pass", row.password), "password unchanged");
+
+    const profile = await api("GET", `/auth/profile/${member._id}`);
+    assert.equal(profile.status, 200);
+    assert.equal(profile.data.password, undefined);
+
+    // An email already used by another account is refused.
+    const clash = await api("PUT", `/auth/update/${member._id}`, { email: "SUPER@test.local" });
+    assert.equal(clash.status, 400);
+  } finally {
+    token = saved;
+  }
+
+  // Admins may still read another user's profile.
+  const asAdmin = await api("GET", `/auth/profile/${member._id}`);
+  assert.equal(asAdmin.status, 200);
+  assert.equal(asAdmin.data.password, undefined);
+});
+
+test("security: a password stored in plain text no longer logs in until the script hashes it", async () => {
+  const { User } = await import("../db/models.js");
+  await User.create({ firstName: "Old", email: "old@test.local", password: "old-plain-pw", role: "Staff" });
+  const saved = token;
+  token = null;
+  try {
+    assert.equal((await api("POST", "/auth/login", { email: "old@test.local", password: "old-plain-pw" })).status, 401);
+    const { hashPlaintextPasswords } = await import("../scripts/hash-plaintext-passwords.js");
+    const dry = await hashPlaintextPasswords();
+    assert.equal(dry.plaintext, 1);
+    assert.equal(dry.changed, 0);
+    assert.equal((await hashPlaintextPasswords({ apply: true })).changed, 1);
+    assert.equal((await hashPlaintextPasswords({ apply: true })).changed, 0, "safe to run again");
+    const res = await api("POST", "/auth/login", { email: "old@test.local", password: "old-plain-pw" });
+    assert.equal(res.status, 201);
+  } finally {
+    token = saved;
+  }
+});
+
+test("security: only the admin and landing sites may call the API from a browser", async () => {
+  const ok = await fetch(BASE + "/auth/login", { method: "OPTIONS", headers: { Origin: "https://admin.test", "Access-Control-Request-Method": "POST" } });
+  assert.equal(ok.headers.get("access-control-allow-origin"), "https://admin.test");
+  const evil = await fetch(BASE + "/auth/login", { method: "OPTIONS", headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "POST" } });
+  assert.equal(evil.headers.get("access-control-allow-origin"), null);
 });
 
 test("courses: CRUD, validation and Mongo-style JSON", async () => {
@@ -249,6 +322,49 @@ test("customers: create member with login, populate plan, update, status, delete
   const gone = await api("POST", "/auth/login", { email: "temp@x.com", password: "p" });
   token = saved;
   assert.equal(gone.status, 404, "member login removed with the customer");
+});
+
+test("security: ID images are private, get random names, and old public ones can be moved", async () => {
+  const fs = await import("node:fs");
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201a0e5a3a90000000049454e44ae426082", "hex");
+  const form = new FormData();
+  for (const [k, v] of Object.entries({ role: "member", name: "Id Owner", phone: "+15550777", plan: ids.plan, startDate: "2026-01-01" })) form.append(k, v);
+  // A hostile file name: it must neither leave the upload folder nor keep its .html extension.
+  form.append("govId", new Blob([png], { type: "image/png" }), "../../evil.html");
+  const res = await (await fetch(BASE + "/customer/create", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form })).json();
+  assert.equal(res.status, 201);
+  const govId = res.data.govId;
+  assert.match(govId, /^\/api\/files\/gov-id\/[0-9a-f-]{36}\.png$/);
+  const name = govId.split("/").pop();
+  const stored = path.join(ROOT, "uploads", "private", "gov-id", name);
+  assert.ok(fs.existsSync(stored));
+  assert.ok(!fs.existsSync(path.join(ROOT, "evil.html")));
+
+  const origin = BASE.replace(/\/api$/, "");
+  assert.equal((await fetch(`${origin}/images/${name}`)).status, 404, "not in the public folder");
+  assert.equal((await fetch(origin + govId)).status, 401, "needs sign in");
+  const seen = await fetch(origin + govId, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(seen.status, 200);
+  assert.equal(seen.headers.get("content-type"), "image/png");
+  assert.equal((await fetch(`${origin}/api/files/gov-id/..%2F..%2Fapp.js`, { headers: { Authorization: `Bearer ${token}` } })).status, 404);
+
+  // An image uploaded before this change, still in the public folder.
+  const { prisma } = await import("../db/client.js");
+  const oldName = `old-id-${Date.now()}.jpeg`;
+  const oldFile = path.join(ROOT, "uploads", "images", oldName);
+  fs.writeFileSync(oldFile, png);
+  await prisma.customer.update({ where: { id: res.data._id }, data: { govId: `/images/${oldName}` } });
+  const { moveGovIdImages } = await import("../scripts/move-gov-id-images.js");
+  assert.equal((await moveGovIdImages()).found, 1);
+  assert.ok(fs.existsSync(oldFile), "a dry run moves nothing");
+  assert.equal((await moveGovIdImages({ apply: true })).moved, 1);
+  assert.ok(!fs.existsSync(oldFile));
+  const moved = (await prisma.customer.findUnique({ where: { id: res.data._id } })).govId;
+  assert.match(moved, /^\/api\/files\/gov-id\/[0-9a-f-]{36}\.jpg$/);
+  assert.equal((await fetch(origin + moved, { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+
+  for (const f of [stored, path.join(ROOT, "uploads", "private", "gov-id", moved.split("/").pop())]) fs.rmSync(f, { force: true });
+  assert.equal((await api("DELETE", `/customer/delete/${res.data._id}`)).status, 200);
 });
 
 test("staff: create with login, case-insensitive email lookup, update, statuses, delete", async () => {
