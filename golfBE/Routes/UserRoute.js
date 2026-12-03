@@ -1,6 +1,7 @@
 import express from "express";
 import { loginUserController, getUserByIdcontroller, editUserProfileController, changePasswordController } from "../Controllers/UserController.js";
 import { verifyToken, ROLES } from "../helper/Auth.js";
+import { loginLimiter, accountLimiter } from "../middleware/RateLimit.js";
 
 const authRouter = express.Router();
 
@@ -16,9 +17,9 @@ const selfOnly = ({ admins = false } = {}) => (req, res, next) => {
     });
 };
 
-authRouter.post("/login", loginUserController);
-authRouter.get("/profile/:id", verifyToken, selfOnly({ admins: true }), getUserByIdcontroller);
-authRouter.put("/update/:id", verifyToken, selfOnly({ admins: true }), editUserProfileController);
-authRouter.put("/change-password/:id", verifyToken, selfOnly(), changePasswordController);
+authRouter.post("/login", loginLimiter, loginUserController);
+authRouter.get("/profile/:id", accountLimiter, verifyToken, selfOnly({ admins: true }), getUserByIdcontroller);
+authRouter.put("/update/:id", accountLimiter, verifyToken, selfOnly({ admins: true }), editUserProfileController);
+authRouter.put("/change-password/:id", accountLimiter, verifyToken, selfOnly(), changePasswordController);
 
 export default authRouter;

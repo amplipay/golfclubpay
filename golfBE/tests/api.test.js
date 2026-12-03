@@ -758,3 +758,14 @@ test("deleting a referenced row leaves a null, like MongoDB populate", async () 
   const c = await api("GET", `/customer/${ids.customer}`);
   assert.equal(c.data.plan, null);
 });
+
+// Keep this last: it uses up the failed-login allowance for 127.0.0.1.
+test("security: repeated failed logins are slowed down", async () => {
+  let last;
+  for (let i = 0; i < 25; i++) {
+    last = await api("POST", "/auth/login", { email: "super@test.local", password: `wrong-${i}` });
+    if (last.http === 429) break;
+  }
+  assert.equal(last.http, 429);
+  assert.match(last.message, /Too many failed logins/);
+});

@@ -1,10 +1,11 @@
 import express from "express";
-import path from "path";
 import { verifyToken, authorizeRoles, ROLES } from "../helper/Auth.js";
 import { GOV_ID_DIR } from "../middleware/FileHandler.js";
+import { fileLimiter } from "../middleware/RateLimit.js";
 
 const fileRouter = express.Router();
 
+fileRouter.use(fileLimiter);
 fileRouter.use(verifyToken);
 fileRouter.use(authorizeRoles(...ROLES.OPERATIONS));
 
@@ -16,7 +17,8 @@ fileRouter.get("/gov-id/:name", (req, res) => {
   }
   res.set("Cache-Control", "private, no-store");
   res.set("X-Content-Type-Options", "nosniff");
-  return res.sendFile(path.join(GOV_ID_DIR, name), (err) => {
+  // `root` keeps the file inside the ID folder whatever the name holds.
+  return res.sendFile(name, { root: GOV_ID_DIR, dotfiles: "deny" }, (err) => {
     if (err && !res.headersSent) res.status(404).json({ status: 404, message: "File not found" });
   });
 });

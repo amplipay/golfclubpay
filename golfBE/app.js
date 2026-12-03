@@ -24,6 +24,8 @@ import fileRouter from "./Routes/FileRoute.js";
 dotenv.config();
 
 const app = express();
+// nginx on the same machine passes the visitor's address, so rate limits count per visitor.
+app.set("trust proxy", "loopback");
 const PORT = process.env.PORT || 4456;
 
 
