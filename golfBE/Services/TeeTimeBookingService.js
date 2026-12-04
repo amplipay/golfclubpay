@@ -7,6 +7,8 @@ import {
   MembershipPlan,
 } from "../db/models.js";
 import { populate } from "../db/populate.js";
+import { prisma } from "../db/client.js";
+import { isObjectId } from "../db/models.js";
 import {
   AddedFailedMessages,
   AddedsuccessMessages,
@@ -19,6 +21,43 @@ import {
 } from "../Core/messages.js";
 import { statusCodes } from "../Core/constant.js";
 import { createResponse } from "../helper/responseHelper.js";
+
+const SLOT_TAKEN = "Slot is already booked";
+const SLOT_MISSING = "Slot not found";
+
+class SlotError extends Error {}
+
+const slotKey = (id) => String(id ?? "").toLowerCase();
+
+/**
+ * Books the slots in `bookIds` and frees those in `freeIds`, all or nothing.
+ * Each slot is taken with one conditional UPDATE (only if it is not booked yet), so when
+ * two staff book the same slot at the same moment, exactly one of them gets it.
+ * Throws SlotError with SLOT_TAKEN or SLOT_MISSING; nothing changes in that case.
+ */
+const changeSlots = ({ bookIds = [], freeIds = [], customerId }) =>
+  prisma.$transaction(async (tx) => {
+    for (const raw of bookIds) {
+      const id = slotKey(raw);
+      if (!isObjectId(id)) throw new SlotError(SLOT_MISSING);
+      const taken = await tx.individualSlot.updateMany({
+        where: { id, OR: [{ status: null }, { status: { not: "booked" } }] },
+        data: { status: "booked", ...(customerId ? { customerId: slotKey(customerId) } : {}) },
+      });
+      if (taken.count !== 1) {
+        const exists = await tx.individualSlot.findUnique({ where: { id }, select: { id: true } });
+        throw new SlotError(exists ? SLOT_TAKEN : SLOT_MISSING);
+      }
+    }
+    for (const raw of freeIds) {
+      const id = slotKey(raw);
+      if (!isObjectId(id)) continue;
+      await tx.individualSlot.updateMany({ where: { id }, data: { status: "available", customerId: null } });
+    }
+  });
+
+const slotErrorResponse = (err) =>
+  createResponse(err.message === SLOT_MISSING ? statusCodes.NOT_FOUND : statusCodes.CONFLICT, err.message);
 
 export const createBooking = async (data) => {
   try {
@@ -170,9 +209,17 @@ export const updateGuestBooking = async (id, data) => {
 
     if (newSlot?._id) {
       const previousSlotId = booking.slotId || booking.slotIds?.[0];
-      if (previousSlotId && previousSlotId.toString() !== newSlot._id.toString()) {
-        await IndividualSlot.updateById(previousSlotId, { status: "available" });
-        await IndividualSlot.updateById(newSlot._id, { status: "booked" });
+      if (!previousSlotId || slotKey(previousSlotId) !== slotKey(newSlot._id)) {
+        try {
+          await changeSlots({
+            bookIds: [newSlot._id],
+            freeIds: previousSlotId ? [previousSlotId] : [],
+            customerId: booking.customerId,
+          });
+        } catch (err) {
+          if (err instanceof SlotError) return slotErrorResponse(err);
+          throw err;
+        }
       }
 
       const bookingUpdate = {
@@ -301,26 +348,13 @@ export const assignSlot = async (data) => {
     // Normalize: always work with an array
     const slots = Array.isArray(data.slot) ? data.slot : [data.slot];
 
-    // Step 1: Validate all slots
-    for (const slotItem of slots) {
-      const slot = await IndividualSlot.findById(slotItem?._id);
-      if (!slot) {
-        return createResponse(statusCodes.NOT_FOUND, 'Slot not found');
-      }
-      if (slot.status === "booked") {
-        return createResponse(statusCodes.BAD_REQUEST, 'Slot is already booked');
-      }
+    // Step 1: Book every slot or none (see changeSlots).
+    try {
+      await changeSlots({ bookIds: slots.map((s) => s?._id), customerId: data.customerId?._id });
+    } catch (err) {
+      if (err instanceof SlotError) return slotErrorResponse(err);
+      throw err;
     }
-
-    // Step 2: Mark slots as booked
-    await Promise.all(
-      slots.map((slotItem) =>
-        IndividualSlot.updateById(slotItem._id, {
-          status: "booked",
-          customerId: data.customerId._id,
-        })
-      )
-    );
 
     // Step 3: Update booking with slotIds
     const slotIds = slots.map((s) => s._id);
@@ -383,19 +417,15 @@ export const updateBookingSlotById = async (bookingId, previousSlotId, newSlotId
       );
     }
 
-    // 2. Free the previous slot
-    await IndividualSlot.updateById(previousSlotId, { status: "available" });
-
-    // 3. Book the new slot
-    const newSlot = await IndividualSlot.findById(newSlotId);
-
-    if (!newSlot) {
-      return createResponse(
-        statusCodes.NOT_FOUND,
-        notFount.SLOT || 'New slot not found',
-      );
+    // 2. Book the new slot and free the previous one, all or nothing.
+    if (slotKey(previousSlotId) !== slotKey(newSlotId)) {
+      try {
+        await changeSlots({ bookIds: [newSlotId], freeIds: [previousSlotId], customerId: booking.customerId });
+      } catch (err) {
+        if (err instanceof SlotError) return slotErrorResponse(err);
+        throw err;
+      }
     }
-    await IndividualSlot.updateById(newSlotId, { status: "booked" });
 
     // 4. Update booking (replace old with new at the same position)
     const slotIds = [...booking.slotIds];

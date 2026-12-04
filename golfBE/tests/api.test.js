@@ -759,6 +759,52 @@ test("deleting a referenced row leaves a null, like MongoDB populate", async () 
   assert.equal(c.data.plan, null);
 });
 
+test("bookings: two staff booking the same free slot at once give exactly one booking", async () => {
+  const { prisma } = await import("../db/client.js");
+  const free = await prisma.individualSlot.findMany({ where: { course: ids.course, status: "available" }, take: 3, orderBy: { start: "asc" } });
+  assert.equal(free.length, 3);
+  const [slot, other, third] = free.map((f) => f.id);
+  const mk = async (phone) => (await api("POST", "/booking/create", {
+    role: "guest", name: `Race ${phone}`, phone, course: ids.course, groupSize: "2", amount: 50,
+  })).data;
+  const [a, b] = await Promise.all([mk("+15559001"), mk("+15559002")]);
+  const assign = (bk) => api("POST", `/booking/assign-slot/${bk._id}`, {
+    _id: bk._id, customerId: { _id: bk.customerId }, slot: [{ _id: slot }], bookingType: "daily",
+  });
+  // Ten tries at the same moment, five per booking.
+  const results = await Promise.all(Array.from({ length: 10 }, (_, i) => assign(i % 2 ? a : b)));
+  assert.equal(results.filter((r) => r.status === 201).length, 1, "exactly one booking wins");
+  assert.ok(results.filter((r) => r.status !== 201).every((r) => r.status === 409 && r.message === "Slot is already booked"));
+  const row = await prisma.individualSlot.findUnique({ where: { id: slot } });
+  assert.equal(row.status, "booked");
+  const winner = [a, b].find((bk) => bk.customerId === row.customerId);
+  const loser = winner === a ? b : a;
+  assert.ok(winner, "the slot belongs to the winning booking's golfer");
+
+  // Moving the loser onto the taken slot is refused, and its own slot stays as it was.
+  assert.equal((await api("POST", `/booking/assign-slot/${loser._id}`, {
+    _id: loser._id, customerId: { _id: loser.customerId }, slot: [{ _id: other }], bookingType: "daily",
+  })).status, 201);
+  const clash = await api("PUT", `/booking/update-assign-slot/${loser._id}`, { previousSlotId: other, newSlotId: slot });
+  assert.equal(clash.status, 409);
+  assert.equal((await prisma.individualSlot.findUnique({ where: { id: other } })).status, "booked", "previous slot kept");
+  assert.equal((await prisma.individualSlot.findUnique({ where: { id: slot } })).customerId, winner.customerId);
+
+  // Several slots at once: all or none.
+  const multi = await api("POST", `/booking/assign-slot/${loser._id}`, {
+    _id: loser._id, customerId: { _id: loser.customerId }, slot: [{ _id: third }, { _id: slot }], bookingType: "daily",
+  });
+  assert.equal(multi.status, 409);
+  assert.equal((await prisma.individualSlot.findUnique({ where: { id: third } })).status, "available", "nothing booked");
+
+  // A move to a free slot frees the old one.
+  const move = await api("PUT", `/booking/update-assign-slot/${loser._id}`, { previousSlotId: other, newSlotId: third });
+  assert.equal(move.status, 200);
+  const old = await prisma.individualSlot.findUnique({ where: { id: other } });
+  assert.equal(old.status, "available");
+  assert.equal(old.customerId, null);
+});
+
 // Keep this last: it uses up the failed-login allowance for 127.0.0.1.
 test("security: repeated failed logins are slowed down", async () => {
   let last;
