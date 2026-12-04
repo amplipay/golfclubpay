@@ -28,7 +28,6 @@ export default function AuthLayout({
                 </p>
                 <div className="mt-8 text-center text-sm text-gray-400 dark:text-white/50 space-y-1">
                   <p className="font-semibold text-gray-300">eData Financial Group</p>
-                  <p>+1-888-395-9554</p>
                   <p>info@edatapay.com</p>
                   <p>20423 State Road 7, Suite F6-524</p>
                   <p>Boca Raton, FL 33498, USA</p>
