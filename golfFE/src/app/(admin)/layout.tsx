@@ -54,7 +54,6 @@ export default function AdminLayout({
             <div className="max-w-[1536px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
               <p>&copy; {new Date().getFullYear()} eData Financial Group. All rights reserved.</p>
               <div className="flex flex-wrap items-center gap-4">
-                <span>+1-888-395-9554</span>
                 <span>info@edatapay.com</span>
                 <span>20423 State Road 7, Suite F6-524, Boca Raton, FL 33498, USA</span>
               </div>

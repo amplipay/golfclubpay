@@ -21,6 +21,7 @@ import TextArea from '../form/input/TextArea';
 import { getTimeSlotByStartAndCourse } from '@/services/timeslotService';
 import { guestBooking } from '@/services/bookingService';
 import { updateGuestBooking } from '@/services/bookingService';
+import { govIdPreviewUrl } from '@/utils/apiHandler';
 
 interface GuestBookingData {
     _id?: string;
@@ -160,10 +161,13 @@ const AddGuestBookings: React.FC<AddGuestBookingsProps> = ({ open, handleClose, 
     };
 
     useEffect(() => {
+        let cancelled = false;
         if (data?.customerId?.govId) {
-            const imgPreviewUrl = `${process.env.NEXT_PUBLIC_API_IMG_URL}${data?.customerId?.govId}`
-            setImagePreview(imgPreviewUrl);
+            govIdPreviewUrl(data?.customerId?.govId).then((url) => {
+                if (!cancelled && url) setImagePreview(url);
+            });
         }
+        return () => { cancelled = true; };
     }, [data]);
 
     const options = {

@@ -10,6 +10,26 @@ import { statusCodes } from "../Core/constant.js";
 import { createResponse } from "../helper/responseHelper.js";
 import { generateToken } from "../middleware/Auth.js";
 
+/** The fields a user may change on their own profile. Role and password are never set here. */
+const PROFILE_FIELDS = ["firstName", "lastName", "email", "phone", "address"];
+
+const withoutPassword = (user) => {
+    if (!user) return user;
+    const safe = { ...user };
+    delete safe.password;
+    return safe;
+};
+
+/** Stored passwords must be bcrypt hashes. Anything else never matches: run scripts/hash-plaintext-passwords.js first. */
+const passwordMatches = async (password, stored) => {
+    if (typeof password !== "string" || typeof stored !== "string" || !stored.startsWith("$2")) return false;
+    try {
+        return await bcrypt.compare(password, stored);
+    } catch {
+        return false;
+    }
+};
+
 export const loginUser = async (data) => {
     try {
         const email = String(data.email || "").trim().toLowerCase();
@@ -28,17 +48,7 @@ export const loginUser = async (data) => {
             return createResponse(statusCodes.NOT_FOUND, notFount.USER);
         }
 
-        let isMatch = false;
-        try {
-            if (user.password && String(user.password).startsWith("$2")) {
-                isMatch = await bcrypt.compare(password, user.password);
-            } else {
-                isMatch = user.password === password;
-            }
-        } catch {
-            isMatch = user.password === password;
-        }
-        if (!isMatch) {
+        if (!(await passwordMatches(password, user.password))) {
             return createResponse(
                 statusCodes.UNAUTHORIZED,
                 commonMessage.INVALID_PASSWORD
@@ -46,12 +56,10 @@ export const loginUser = async (data) => {
         }
 
         const token = generateToken(user);
-        const userSafe = { ...user };
-        delete userSafe.password;
         return createResponse(
             statusCodes.CREATED,
             commonMessage.LOGIN_SUCCESS,
-            userSafe,
+            withoutPassword(user),
             token
         );
     } catch (err) {
@@ -68,7 +76,7 @@ export const getUserById = async (id) => {
         if (!user) {
             return createResponse(statusCodes.NOT_FOUND, 'User not found');
         }
-        return createResponse(statusCodes.OK, commonMessage.SUCCESS, user);
+        return createResponse(statusCodes.OK, commonMessage.SUCCESS, withoutPassword(user));
     } catch (err) {
         return createResponse(
             statusCodes.INTERNAL_SERVER_ERROR,
@@ -84,15 +92,24 @@ export const editUserProfileData = async (id, data) => {
             return createResponse(statusCodes.NOT_FOUND, 'User not found');
         }
 
-        // Hash password if it's being updated
-        if (data.password) {
-            const salt = await bcrypt.genSalt(10);
-            data.password = await bcrypt.hash(data.password, salt);
+        const update = {};
+        for (const field of PROFILE_FIELDS) {
+            if (data?.[field] !== undefined) update[field] = data[field];
+        }
+        if (update.email !== undefined) {
+            update.email = String(update.email).trim().toLowerCase();
+            if (!update.email) {
+                return createResponse(statusCodes.BAD_REQ, 'Email is required');
+            }
+            const taken = await User.findOne({ email: iEquals(update.email) });
+            if (taken && taken._id !== user._id) {
+                return createResponse(statusCodes.BAD_REQ, 'That email is already used by another account');
+            }
         }
 
-        const updatedUser = await User.updateById(id, data);
+        const updatedUser = await User.updateById(id, update);
 
-        return createResponse(statusCodes.OK, 'Profile Data Updated Successfully', updatedUser);
+        return createResponse(statusCodes.OK, 'Profile Data Updated Successfully', withoutPassword(updatedUser));
     } catch (err) {
         console.error("Error updating user profile:", err);
         return createResponse(
@@ -115,8 +132,7 @@ export const changePassword = async (id, data) => {
             return createResponse(statusCodes.NOT_FOUND, 'User not found');
         }
 
-        const isMatch = await bcrypt.compare(currentPassword, user.password);
-        if (!isMatch) {
+        if (!(await passwordMatches(currentPassword, user.password))) {
             return createResponse(statusCodes.UNAUTHORIZED, 'Current password is incorrect');
         }
 

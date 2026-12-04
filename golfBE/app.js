@@ -19,19 +19,34 @@ import authRouter from "./Routes/UserRoute.js";
 import paymentRouter from "./Routes/paymentRoute.js";
 import reportRouter from "./Routes/ReportRoute.js";
 import contactRouter from "./Routes/ContactEnquiryRoute.js";
+import fileRouter from "./Routes/FileRoute.js";
 
 dotenv.config();
 
 const app = express();
+// nginx on the same machine passes the visitor's address, so rate limits count per visitor.
+app.set("trust proxy", "loopback");
 const PORT = process.env.PORT || 4456;
 
 
+// Only the sites listed in CORS_ORIGINS (comma separated, for example
+// https://admin.example.com,https://www.example.com) may call the API from a browser.
+const allowedOrigins = String(process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+if (!allowedOrigins.length) {
+  console.warn("[BOOT] CORS_ORIGINS is not set: browsers on other sites cannot call this API.");
+}
+
 // Middlewares
-app.use(cors());
+app.use(cors({ origin: (origin, cb) => cb(null, !!origin && allowedOrigins.includes(origin)) }));
 app.use(express.json());
 
-// Serve Images
-app.use("/images", express.static("uploads/images"));
+// Serve public images (plans, products, staff photos). Government IDs are not here: see /api/files.
+app.use("/images", express.static("uploads/images", {
+  setHeaders: (res) => res.set("X-Content-Type-Options", "nosniff"),
+}));
 
 app.use("/api/courses", courseRouter);
 app.use("/api/plan", planRouter);
@@ -52,6 +67,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/payment", paymentRouter);
 app.use("/api/reports", reportRouter);
 app.use("/api/contact", contactRouter);
+app.use("/api/files", fileRouter);
 
 // Start Server
 async function startApplication() {

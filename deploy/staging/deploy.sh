@@ -11,7 +11,11 @@ fi
 
 # npm ci also builds the Prisma client (postinstall); then apply any new
 # database migrations before the API restarts.
-(cd golfBE && npm ci --omit=dev && npm run db:migrate)
+# The two scripts are safe to repeat: they only change passwords still in plain
+# text and ID images still in the public folder.
+(cd golfBE && npm ci --omit=dev && npm run db:migrate \
+  && node scripts/hash-plaintext-passwords.js --apply \
+  && node scripts/move-gov-id-images.js --apply)
 (cd golfFE && npm ci --legacy-peer-deps && npm run build)
 (cd golfLP && npm ci && npm run build)
 

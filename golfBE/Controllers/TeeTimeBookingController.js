@@ -1,9 +1,10 @@
+import { govIdPath } from "../middleware/FileHandler.js";
 import * as bookingService from "../Services/TeeTimeBookingService.js";
 import { sendResponse } from "../helper/responseHelper.js";
 
 export const createBookingController = async (req, res) => {
   if (req.files && req.files.govId && req.files.govId[0]) {
-    req.body.govId = `/images/${req.files.govId[0].filename}`;
+    req.body.govId = govIdPath(req.files.govId[0].filename);
   }
   const result = await bookingService.createBooking(req.body);
   return sendResponse(res, result);
@@ -16,7 +17,7 @@ export const getAllBookingController = async (req, res) => {
 
 export const updateGuestBooking = async (req, res) => {
   if (req.files && req.files.govId && req.files.govId[0]) {
-    req.body.govId = `/images/${req.files.govId[0].filename}`;
+    req.body.govId = govIdPath(req.files.govId[0].filename);
   }
   const { id } = req.params;
   const result = await bookingService.updateGuestBooking(id, req.body);

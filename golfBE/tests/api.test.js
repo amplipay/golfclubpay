@@ -27,6 +27,7 @@ const env = {
   DEFAULT_FIRSTNAME: "Default",
   DEFAULT_EMAIL: "admin@test.local",
   DEFAULT_PASSWORD: "admin-pass",
+  CORS_ORIGINS: "https://admin.test",
 };
 
 let server;
@@ -127,6 +128,78 @@ test("auth: profile, update and change password", async () => {
   const relog = await api("POST", "/auth/login", { email: "super@test.local", password: "super-pass-2" });
   assert.equal(relog.status, 201);
   token = relog.additionalData;
+});
+
+test("security: a user can only read and change their own account, and never their role", async () => {
+  const { User } = await import("../db/models.js");
+  const bcrypt = (await import("bcryptjs")).default;
+  const member = await User.create({
+    firstName: "Mo", email: "mo@test.local", password: await bcrypt.hash("mo-pass", 10), role: "Member",
+  });
+  const saved = token;
+  try {
+    token = (await api("POST", "/auth/login", { email: "mo@test.local", password: "mo-pass" })).additionalData;
+    assert.ok(token);
+
+    // Someone else's account: refused.
+    assert.equal((await api("GET", `/auth/profile/${ids.me}`)).http, 403);
+    assert.equal((await api("PUT", `/auth/update/${ids.me}`, { firstName: "Hacked" })).http, 403);
+    assert.equal(
+      (await api("PUT", `/auth/change-password/${ids.me}`, { currentPassword: "x", newPassword: "y" })).http,
+      403
+    );
+
+    // Own account: role and password can't be set through the profile update.
+    const upd = await api("PUT", `/auth/update/${member._id}`, { firstName: "Moe", role: "SuperAdmin", password: "new" });
+    assert.equal(upd.status, 200);
+    assert.equal(upd.data.firstName, "Moe");
+    assert.equal(upd.data.password, undefined);
+    const row = await User.findById(member._id);
+    assert.equal(row.role, "Member");
+    assert.ok(await bcrypt.compare("mo-pass", row.password), "password unchanged");
+
+    const profile = await api("GET", `/auth/profile/${member._id}`);
+    assert.equal(profile.status, 200);
+    assert.equal(profile.data.password, undefined);
+
+    // An email already used by another account is refused.
+    const clash = await api("PUT", `/auth/update/${member._id}`, { email: "SUPER@test.local" });
+    assert.equal(clash.status, 400);
+  } finally {
+    token = saved;
+  }
+
+  // Admins may still read another user's profile.
+  const asAdmin = await api("GET", `/auth/profile/${member._id}`);
+  assert.equal(asAdmin.status, 200);
+  assert.equal(asAdmin.data.password, undefined);
+});
+
+test("security: a password stored in plain text no longer logs in until the script hashes it", async () => {
+  const { User } = await import("../db/models.js");
+  await User.create({ firstName: "Old", email: "old@test.local", password: "old-plain-pw", role: "Staff" });
+  const saved = token;
+  token = null;
+  try {
+    assert.equal((await api("POST", "/auth/login", { email: "old@test.local", password: "old-plain-pw" })).status, 401);
+    const { hashPlaintextPasswords } = await import("../scripts/hash-plaintext-passwords.js");
+    const dry = await hashPlaintextPasswords();
+    assert.equal(dry.plaintext, 1);
+    assert.equal(dry.changed, 0);
+    assert.equal((await hashPlaintextPasswords({ apply: true })).changed, 1);
+    assert.equal((await hashPlaintextPasswords({ apply: true })).changed, 0, "safe to run again");
+    const res = await api("POST", "/auth/login", { email: "old@test.local", password: "old-plain-pw" });
+    assert.equal(res.status, 201);
+  } finally {
+    token = saved;
+  }
+});
+
+test("security: only the admin and landing sites may call the API from a browser", async () => {
+  const ok = await fetch(BASE + "/auth/login", { method: "OPTIONS", headers: { Origin: "https://admin.test", "Access-Control-Request-Method": "POST" } });
+  assert.equal(ok.headers.get("access-control-allow-origin"), "https://admin.test");
+  const evil = await fetch(BASE + "/auth/login", { method: "OPTIONS", headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "POST" } });
+  assert.equal(evil.headers.get("access-control-allow-origin"), null);
 });
 
 test("courses: CRUD, validation and Mongo-style JSON", async () => {
@@ -249,6 +322,49 @@ test("customers: create member with login, populate plan, update, status, delete
   const gone = await api("POST", "/auth/login", { email: "temp@x.com", password: "p" });
   token = saved;
   assert.equal(gone.status, 404, "member login removed with the customer");
+});
+
+test("security: ID images are private, get random names, and old public ones can be moved", async () => {
+  const fs = await import("node:fs");
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201a0e5a3a90000000049454e44ae426082", "hex");
+  const form = new FormData();
+  for (const [k, v] of Object.entries({ role: "member", name: "Id Owner", phone: "+15550777", plan: ids.plan, startDate: "2026-01-01" })) form.append(k, v);
+  // A hostile file name: it must neither leave the upload folder nor keep its .html extension.
+  form.append("govId", new Blob([png], { type: "image/png" }), "../../evil.html");
+  const res = await (await fetch(BASE + "/customer/create", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form })).json();
+  assert.equal(res.status, 201);
+  const govId = res.data.govId;
+  assert.match(govId, /^\/api\/files\/gov-id\/[0-9a-f-]{36}\.png$/);
+  const name = govId.split("/").pop();
+  const stored = path.join(ROOT, "uploads", "private", "gov-id", name);
+  assert.ok(fs.existsSync(stored));
+  assert.ok(!fs.existsSync(path.join(ROOT, "evil.html")));
+
+  const origin = BASE.replace(/\/api$/, "");
+  assert.equal((await fetch(`${origin}/images/${name}`)).status, 404, "not in the public folder");
+  assert.equal((await fetch(origin + govId)).status, 401, "needs sign in");
+  const seen = await fetch(origin + govId, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(seen.status, 200);
+  assert.equal(seen.headers.get("content-type"), "image/png");
+  assert.equal((await fetch(`${origin}/api/files/gov-id/..%2F..%2Fapp.js`, { headers: { Authorization: `Bearer ${token}` } })).status, 404);
+
+  // An image uploaded before this change, still in the public folder.
+  const { prisma } = await import("../db/client.js");
+  const oldName = `old-id-${Date.now()}.jpeg`;
+  const oldFile = path.join(ROOT, "uploads", "images", oldName);
+  fs.writeFileSync(oldFile, png);
+  await prisma.customer.update({ where: { id: res.data._id }, data: { govId: `/images/${oldName}` } });
+  const { moveGovIdImages } = await import("../scripts/move-gov-id-images.js");
+  assert.equal((await moveGovIdImages()).found, 1);
+  assert.ok(fs.existsSync(oldFile), "a dry run moves nothing");
+  assert.equal((await moveGovIdImages({ apply: true })).moved, 1);
+  assert.ok(!fs.existsSync(oldFile));
+  const moved = (await prisma.customer.findUnique({ where: { id: res.data._id } })).govId;
+  assert.match(moved, /^\/api\/files\/gov-id\/[0-9a-f-]{36}\.jpg$/);
+  assert.equal((await fetch(origin + moved, { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+
+  for (const f of [stored, path.join(ROOT, "uploads", "private", "gov-id", moved.split("/").pop())]) fs.rmSync(f, { force: true });
+  assert.equal((await api("DELETE", `/customer/delete/${res.data._id}`)).status, 200);
 });
 
 test("staff: create with login, case-insensitive email lookup, update, statuses, delete", async () => {
@@ -641,4 +757,61 @@ test("deleting a referenced row leaves a null, like MongoDB populate", async () 
   assert.equal(del.http, 200);
   const c = await api("GET", `/customer/${ids.customer}`);
   assert.equal(c.data.plan, null);
+});
+
+test("bookings: two staff booking the same free slot at once give exactly one booking", async () => {
+  const { prisma } = await import("../db/client.js");
+  const free = await prisma.individualSlot.findMany({ where: { course: ids.course, status: "available" }, take: 3, orderBy: { start: "asc" } });
+  assert.equal(free.length, 3);
+  const [slot, other, third] = free.map((f) => f.id);
+  const mk = async (phone) => (await api("POST", "/booking/create", {
+    role: "guest", name: `Race ${phone}`, phone, course: ids.course, groupSize: "2", amount: 50,
+  })).data;
+  const [a, b] = await Promise.all([mk("+15559001"), mk("+15559002")]);
+  const assign = (bk) => api("POST", `/booking/assign-slot/${bk._id}`, {
+    _id: bk._id, customerId: { _id: bk.customerId }, slot: [{ _id: slot }], bookingType: "daily",
+  });
+  // Ten tries at the same moment, five per booking.
+  const results = await Promise.all(Array.from({ length: 10 }, (_, i) => assign(i % 2 ? a : b)));
+  assert.equal(results.filter((r) => r.status === 201).length, 1, "exactly one booking wins");
+  assert.ok(results.filter((r) => r.status !== 201).every((r) => r.status === 409 && r.message === "Slot is already booked"));
+  const row = await prisma.individualSlot.findUnique({ where: { id: slot } });
+  assert.equal(row.status, "booked");
+  const winner = [a, b].find((bk) => bk.customerId === row.customerId);
+  const loser = winner === a ? b : a;
+  assert.ok(winner, "the slot belongs to the winning booking's golfer");
+
+  // Moving the loser onto the taken slot is refused, and its own slot stays as it was.
+  assert.equal((await api("POST", `/booking/assign-slot/${loser._id}`, {
+    _id: loser._id, customerId: { _id: loser.customerId }, slot: [{ _id: other }], bookingType: "daily",
+  })).status, 201);
+  const clash = await api("PUT", `/booking/update-assign-slot/${loser._id}`, { previousSlotId: other, newSlotId: slot });
+  assert.equal(clash.status, 409);
+  assert.equal((await prisma.individualSlot.findUnique({ where: { id: other } })).status, "booked", "previous slot kept");
+  assert.equal((await prisma.individualSlot.findUnique({ where: { id: slot } })).customerId, winner.customerId);
+
+  // Several slots at once: all or none.
+  const multi = await api("POST", `/booking/assign-slot/${loser._id}`, {
+    _id: loser._id, customerId: { _id: loser.customerId }, slot: [{ _id: third }, { _id: slot }], bookingType: "daily",
+  });
+  assert.equal(multi.status, 409);
+  assert.equal((await prisma.individualSlot.findUnique({ where: { id: third } })).status, "available", "nothing booked");
+
+  // A move to a free slot frees the old one.
+  const move = await api("PUT", `/booking/update-assign-slot/${loser._id}`, { previousSlotId: other, newSlotId: third });
+  assert.equal(move.status, 200);
+  const old = await prisma.individualSlot.findUnique({ where: { id: other } });
+  assert.equal(old.status, "available");
+  assert.equal(old.customerId, null);
+});
+
+// Keep this last: it uses up the failed-login allowance for 127.0.0.1.
+test("security: repeated failed logins are slowed down", async () => {
+  let last;
+  for (let i = 0; i < 25; i++) {
+    last = await api("POST", "/auth/login", { email: "super@test.local", password: `wrong-${i}` });
+    if (last.http === 429) break;
+  }
+  assert.equal(last.http, 429);
+  assert.match(last.message, /Too many failed logins/);
 });

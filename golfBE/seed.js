@@ -27,7 +27,7 @@ const seedUsers = [
     lastName: "Admin",
     email: "superadmin@golfclubpay.com",
     password: process.env.SEED_SUPERADMIN_PASSWORD,
-    phone: "+18883959554",
+    phone: "+15555550100",
     address: "20423 State Road 7, Suite F6-524, Boca Raton, FL 33498",
     role: "SuperAdmin",
   },

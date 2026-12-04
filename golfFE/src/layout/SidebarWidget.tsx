@@ -10,7 +10,6 @@ export default function SidebarWidget() {
         eData Financial Group
       </h3>
       <p className="text-gray-500 text-theme-xs dark:text-gray-400 leading-relaxed">
-        +1-888-395-9554<br />
         info@edatapay.com<br />
         Boca Raton, FL 33498
       </p>

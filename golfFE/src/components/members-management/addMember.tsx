@@ -21,6 +21,7 @@ import { updateCustomer } from '@/services/customerService';
 import { addCustomer } from '@/services/customerService';
 import * as Yup from 'yup';
 import Image from 'next/image';
+import { govIdPreviewUrl } from '@/utils/apiHandler';
 
 const getValidationSchema = (isNew: boolean) => Yup.object().shape({
     name: Yup.string().required('Name is required'),
@@ -170,10 +171,13 @@ const AddMember = ({
     }, [open]);
 
     useEffect(() => {
+        let cancelled = false;
         if (data?.govId) {
-            const imgPreviewUrl = `${process.env.NEXT_PUBLIC_API_IMG_URL}${data?.govId}`
-            setImagePreview(imgPreviewUrl);
+            govIdPreviewUrl(data?.govId).then((url) => {
+                if (!cancelled && url) setImagePreview(url);
+            });
         }
+        return () => { cancelled = true; };
     }, [data]);
 
     return (
